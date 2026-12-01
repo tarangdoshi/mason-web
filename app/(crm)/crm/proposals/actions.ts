@@ -99,7 +99,10 @@ export async function saveAndPriceProposal(id: string | null, draft: BuilderDraf
       priceListVersion: proposal.priceListVersion, dateSaved: proposal.proposalDate !== undefined && proposal.proposalDate === body.proposalDate
     };
   } catch (error) {
-    const createRefused = creating && error instanceof ApiError && !retryable(error);
+    // Only a refusal of the create itself: auth (401/403), routes off (404) and a reused key (a create with this key
+    // already exists) prove nothing about an earlier create, so its attempt is kept and replayed.
+    const createRefused = creating && error instanceof ApiError && !retryable(error)
+      && ![401, 403, 404].includes(error.status) && error.code !== "IDEMPOTENCY_KEY_REUSED";
     return { ok: false, id: proposalId, error: message(error), retryable: retryable(error), ...(createRefused ? { createRefused: true } : {}) };
   }
 }

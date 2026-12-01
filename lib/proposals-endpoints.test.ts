@@ -240,7 +240,7 @@ test("re-review: a failure before the create is sent (session ended) keeps the a
   await syncQueue(store, executors, { retryFailed: true });
   assert.deepEqual(keys, ["w-first.v0", "w-first.v0", "w-first.v0"], "the same create every time");
   const actions = read("app/(crm)/crm/proposals/actions.ts");
-  assert.match(actions, /const createRefused = creating && error instanceof ApiError && !retryable\(error\);/);
+  assert.match(actions, /const createRefused = creating && error instanceof ApiError && !retryable\(error\)\n\s+&& !\[401, 403, 404\]\.includes\(error\.status\) && error\.code !== "IDEMPOTENCY_KEY_REUSED";/);
   const builder = read("app/(crm)/crm/proposals/new/proposal-builder.tsx");
   assert.match(builder, /if \(result\.id \|\| \(!result\.ok && result\.createRefused\)\) pendingCreate\.current = null;/);
 });
