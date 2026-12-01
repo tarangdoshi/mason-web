@@ -27,7 +27,7 @@ import { localDocument, OFFLINE_BUNDLE_PATH, isOfflineBundle, priceLocally, PRIC
 import { PRICE_LIST_ETAG_HEADER } from "../../../../../lib/proposals/price-list";
 import { clearOfflineData, kv, offlineStore } from "../../../../../lib/proposals/offline/idb";
 import { isLocalRef, newLocalRef, type AcceptOption, type CreateAttempt, type SyncEvent } from "../../../../../lib/proposals/offline/queue";
-import { ASK_ADMIN, newItemKey } from "../../../../../lib/proposals/api-errors";
+import { ASK_ADMIN, newItemKey, onlineItemKey } from "../../../../../lib/proposals/api-errors";
 import type { PricingResult } from "../../../../../lib/proposals/pricing";
 import type { LostReason } from "../../../../../lib/proposals/lost";
 import { acceptProposal, markProposalLost, overrideProposal, saveAndPriceProposal, shareProposal, type PriceResult, type DocumentResult, type AcceptResult, type ZohoNote } from "../actions";
@@ -93,6 +93,8 @@ export default function ProposalBuilder({ isAdmin, initialZohoLeadId, today, sta
   /** An online create whose outcome is unknown (no answer, or a passing server error): resent with the same
       Idempotency-Key and draft, online or from the queue, until the server id comes back. */
   const pendingCreate = useRef<CreateAttempt | null>(null);
+  /** The Zoho Lead ID of a create whose outcome is unknown: the field stays fixed, since the replay uses it. */
+  const [pendingLead, setPendingLead] = useState<string | null>(null);
   const latestDraft = useRef(draft);
   const lastPricedKey = useRef<string | null>(null);
   // The draft state whose pricing failed. It is never retried automatically: staff tap retry, or edit again.
@@ -294,9 +296,9 @@ export default function ProposalBuilder({ isAdmin, initialZohoLeadId, today, sta
     setStatus({ kind: "pricing" });
     let result: PriceResult;
     const actionKey = newItemKey();
-    if (idRef.current === null) pendingCreate.current ??= { key: actionKey, draft: snapshot };
+    if (idRef.current === null) pendingCreate.current ??= { key: onlineItemKey(actionKey), draft: snapshot };
     try {
-      result = await saveAndPriceProposal(idRef.current, snapshot, actionKey, idRef.current === null ? pendingCreate.current : null);
+      result = await saveAndPriceProposal(idRef.current, snapshot, onlineItemKey(actionKey), idRef.current === null ? pendingCreate.current : null);
     } catch {
       // No connection (the request never reached the server): price on the tablet and queue the save.
       setOnline(false);
@@ -307,6 +309,7 @@ export default function ProposalBuilder({ isAdmin, initialZohoLeadId, today, sta
     inFlight.current = false;
     // The create is settled once the server answered with an id, or refused it (a refusal releases the key).
     if (result.id || !(!result.ok && result.retryable)) pendingCreate.current = null;
+    setPendingLead(pendingCreate.current?.draft.zohoLeadId ?? null);
     if (result.id) {
       idRef.current = result.id;
       refRef.current ??= result.id;
@@ -384,10 +387,11 @@ export default function ProposalBuilder({ isAdmin, initialZohoLeadId, today, sta
     }
   }, [queue]);
 
-  const queueShare = useCallback(async () => {
+  /** `key`: the item key of an online share that did not finish, so its queued retries send the same header. */
+  const queueShare = useCallback(async (key?: string) => {
     const proposalRef = refRef.current ?? idRef.current;
     if (!proposalRef) throw new Error("Save the proposal first.");
-    await enqueue({ kind: "share", ref: proposalRef });
+    await enqueue({ kind: "share", ref: proposalRef }, key);
     void sync();
   }, [enqueue, sync]);
 
@@ -402,11 +406,13 @@ export default function ProposalBuilder({ isAdmin, initialZohoLeadId, today, sta
     setDeciding(true);
     try {
       let sharedNow = shared;
+      let shareKey: string | undefined;
       let acceptKey: string | undefined;
       if (!queueModeRef.current && idRef.current) {
         try {
           if (!sharedNow) {
-            const sharedResult = await shareProposal(idRef.current, newItemKey());
+            shareKey = newItemKey();
+            const sharedResult = await shareProposal(idRef.current, onlineItemKey(shareKey));
             if (!sharedResult.ok && !sharedResult.retryable) return sharedResult.error;
             if (sharedResult.ok) {
               sharedNow = true;
@@ -417,7 +423,7 @@ export default function ProposalBuilder({ isAdmin, initialZohoLeadId, today, sta
           }
           if (sharedNow) {
             acceptKey = newItemKey();
-            const result = await acceptProposal(idRef.current, option, acceptKey);
+            const result = await acceptProposal(idRef.current, option, onlineItemKey(acceptKey));
             if (result.ok) {
               setAccepted({ option, commercialCaseId: result.commercialCaseId });
               router.push(`/crm/payments/${encodeURIComponent(result.commercialCaseId)}`);
@@ -430,7 +436,7 @@ export default function ProposalBuilder({ isAdmin, initialZohoLeadId, today, sta
           setOnline(false); // fall through to the queue
         }
       }
-      if (!sharedNow) await enqueue({ kind: "share", ref: proposalRef });
+      if (!sharedNow) await enqueue({ kind: "share", ref: proposalRef }, shareKey);
       await enqueue({ kind: "accept", ref: proposalRef, option }, acceptKey);
       setShared(true);
       setAccepted({ option, commercialCaseId: null });
@@ -450,7 +456,7 @@ export default function ProposalBuilder({ isAdmin, initialZohoLeadId, today, sta
       if (!queueModeRef.current && idRef.current) {
         try {
           lostKey = newItemKey();
-          const result = await markProposalLost(idRef.current, reason, note, lostKey);
+          const result = await markProposalLost(idRef.current, reason, note, onlineItemKey(lostKey));
           if (result.ok) {
             setLost({ reason, note, pending: false });
             return null;
@@ -504,10 +510,10 @@ export default function ProposalBuilder({ isAdmin, initialZohoLeadId, today, sta
               inputMode="numeric"
               pattern="[0-9]{5,30}"
               autoComplete="off"
-              readOnly={ref !== null}
+              readOnly={ref !== null || pendingLead !== null}
               onChange={(event) => update({ zohoLeadId: event.target.value.replace(/\D/g, "") })}
             />
-            <small>{ref ? "Fixed once the draft is saved." : "Contact details stay in Zoho."}</small>
+            <small data-testid="lead-hint">{ref ? "Fixed once the draft is saved." : pendingLead ? "Fixed: a save for this lead may have reached the server. Tap Save again." : "Contact details stay in Zoho."}</small>
           </label>
           <label className={styles.field}>
             <span>Proposal date</span>

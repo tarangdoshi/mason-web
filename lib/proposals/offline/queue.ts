@@ -43,6 +43,7 @@ export interface OfflineStore {
       a retry replays exactly that create, so a lost response never makes a second proposal. */
   createAttempt(ref: string): Promise<CreateAttempt | null>;
   setCreateAttempt(ref: string, attempt: CreateAttempt): Promise<void>;
+  clearCreateAttempt(ref: string): Promise<void>;
 }
 
 export type CreateAttempt = { key: string; draft: BuilderDraft };
@@ -154,6 +155,8 @@ export async function syncQueue(store: OfflineStore, executors: Executors, optio
       return thrown ? { state: "offline", done, remaining: ops.length, thrown } : { state: "offline", done, remaining: ops.length };
     }
     if (result.status === "failed") {
+      // A refused create released its key on the API: the corrected draft is created next time, not the old one.
+      if (create && !id) await store.clearCreateAttempt(op.ref);
       await store.put({ ...op, error: result.error });
       blocked.add(op.ref);
       firstError ??= result.error;
@@ -198,6 +201,7 @@ export function memoryStore(): OfflineStore & { dump: () => { ops: QueuedOp[]; i
     async setServerId(ref, id) { ids.set(ref, id); },
     async createAttempt(ref) { return creates.get(ref) ?? null; },
     async setCreateAttempt(ref, attempt) { creates.set(ref, attempt); },
+    async clearCreateAttempt(ref) { creates.delete(ref); },
     dump: () => ({ ops: [...ops.values()], ids: Object.fromEntries(ids) })
   };
 }

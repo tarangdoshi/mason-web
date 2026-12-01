@@ -28,12 +28,16 @@ export function isRetryLater(error: unknown): boolean {
   return code === "IDEMPOTENCY_IN_PROGRESS" || code === "IDEMPOTENCY_OUTCOME_UNKNOWN";
 }
 
+/** 5xx answers that are configuration, not a passing problem: shown at once, never queued to retry forever. */
+const PERMANENT_CODES = new Set(["SHARE_LINKS_NOT_CONFIGURED", "PDF_STORAGE_NOT_CONFIGURED", "PAYMENTS_SCHEMA_NOT_READY"]);
+
 /** A passing problem (no connection, server error, rate limit, idempotent request still running): queued work
     waits and tries again with the same key. */
 export function isRetryable(error: unknown): boolean {
   // fetch() itself failed (the API could not be reached): a TypeError, often with a network `cause`. Anything
   // else that is not an ApiError is a bug and is reported, not retried forever.
   if (error instanceof TypeError) return true;
+  if (PERMANENT_CODES.has(errorCode(error) ?? "")) return false;
   return error instanceof ApiError && (error.status >= 500 || error.status === 429 || isRetryLater(error));
 }
 
@@ -65,10 +69,14 @@ export function idempotencyHeaders(base: string | null | undefined, step: Idempo
   return KEY_PATTERN.test(key) ? { "Idempotency-Key": key } : {};
 }
 
-/** A fresh base key for one user action online (a retry of the same action reuses it). */
+/** A fresh item key for one user action online. Send it with `onlineItemKey` and, if the action falls back to
+    the queue, enqueue it as the item's key: the queued retries then send exactly the same Idempotency-Key. */
 export function newItemKey(random: () => string = () => crypto.randomUUID()): string {
   return `w-${random()}`;
 }
+
+/** The header base for an online action: the same as the queued item would use (version 0). */
+export const onlineItemKey = (item: string): string => queuedItemKey({ key: item, seq: 0, queuedAt: 0, version: 0 });
 
 /** The base key of a queued op: its own key plus the draft version it carries. */
 export function queuedItemKey(op: { key?: string; seq: number; queuedAt: number; version?: number }): string {

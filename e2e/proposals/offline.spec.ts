@@ -215,10 +215,10 @@ test("accept: an agent on their own lead at the computed price accepts (gap 9), 
   await page.waitForURL(/\/crm\/payments\/[0-9a-f-]{36}$/);
   const last = (await writes(page)).slice(-2);
   expect(last.map((entry) => entry.path.replace(/[0-9a-f-]{36}/, ":id"))).toEqual(["/api/v1/internal/proposals/:id/share", "/api/v1/internal/proposals/:id/accept"]);
-  expect(last[0].idempotencyKey).toMatch(/^w-[0-9a-f-]{36}:share$/);
-  expect(last[1].idempotencyKey).toMatch(/^w-[0-9a-f-]{36}:accept$/);
+  expect(last[0].idempotencyKey).toMatch(/^w-[0-9a-f-]{36}\.v0:share$/);
+  expect(last[1].idempotencyKey).toMatch(/^w-[0-9a-f-]{36}\.v0:accept$/);
   const create = (await writes(page)).find((entry) => entry.method === "POST" && entry.path === "/api/v1/internal/proposals");
-  expect(create?.idempotencyKey).toMatch(/^w-[0-9a-f-]{36}:create$/);
+  expect(create?.idempotencyKey).toMatch(/^w-[0-9a-f-]{36}\.v0:create$/);
 });
 
 test("accept: an agent not assigned to the lead is told to ask Tarang or Pranay", async ({ page }) => {

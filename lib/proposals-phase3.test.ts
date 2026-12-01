@@ -246,7 +246,7 @@ test("agent accept: an overridden price is refused before anything is sent; netw
   assert.match(actions, /if \(auth\.user\.role !== "ADMIN"\) \{[\s\S]*?if \(current\.data\.override\) return \{ ok: false, error: ASK_ADMIN \};/);
   assert.doesNotMatch(actions, /ACCEPT_ADMIN_ONLY/);
   const errors = read("lib/proposals/api-errors.ts");
-  assert.match(errors, /if \(error instanceof TypeError\) return true;\n\s+return error instanceof ApiError && \(error\.status >= 500 \|\| error\.status === 429 \|\| isRetryLater\(error\)\);/);
+  assert.match(errors, /if \(error instanceof TypeError\) return true;\n\s+if \(PERMANENT_CODES\.has\(errorCode\(error\) \?\? ""\)\) return false;\n\s+return error instanceof ApiError && \(error\.status >= 500 \|\| error\.status === 429 \|\| isRetryLater\(error\)\);/);
   const shell = read("app/(crm)/crm/crm-shell.tsx");
   assert.match(shell, /\} catch \{\n\s+\/\/ fall through to sign out\n\s+\}\n\s+form\.dataset\.cleared = "1";\n\s+form\.requestSubmit\(\);/, "sign-out always submits");
   const builder = read("app/(crm)/crm/proposals/new/proposal-builder.tsx");

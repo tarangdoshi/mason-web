@@ -143,7 +143,10 @@ nothing registers the service worker unless one of those pages is open.
   for a proposal made offline (key and draft) is kept until its server id is known and resent exactly, so a
   create whose answer was lost is replayed by the API, never run twice, even after further edits (the newer draft
   follows as a PATCH). `409 IDEMPOTENCY_IN_PROGRESS` and `503 IDEMPOTENCY_OUTCOME_UNKNOWN` mean retry later: the
-  item stays queued (an online action that gets one is queued with the same key).
+  item stays queued (an online action that gets one, or loses its answer, is queued with the same key, so the
+  queued retry sends the identical header). While an online create's outcome is unknown the Zoho Lead ID stays
+  fixed (the replay uses it); a create the API refuses releases its recorded attempt. Configuration 503s
+  (`SHARE_LINKS_NOT_CONFIGURED`, `PDF_STORAGE_NOT_CONFIGURED`, `PAYMENTS_SCHEMA_NOT_READY`) are shown, not queued.
 * **Show family and the PDF** with no signal build the document on the tablet (`lib/proposals/offline/bundle.ts`,
   the same builder as the server's). A queued share makes the PDF straight away; the customer link appears once
   the share has synced.

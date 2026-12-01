@@ -197,7 +197,9 @@ test("the proposal date is sent and reported saved once the API stores it", asyn
   expect(created.body.proposalDate).toMatch(/^\d{4}-\d{2}-\d{2}$/);
 
   await page.request.post(`${API}/__date-support`);
-  await page.getByLabel("Proposal date").fill("2026-12-01");
+  // A date that is never today (the default), so the edit always changes the draft.
+  const other = (await page.getByLabel("Proposal date").inputValue()) === "2026-11-15" ? "2026-11-16" : "2026-11-15";
+  await page.getByLabel("Proposal date").fill(other);
   await expect(page.getByTestId("date-hint")).toHaveText("Saved with the draft.");
-  expect((await writes(page)).filter((entry: { method: string }) => entry.method === "PATCH").at(-1).body.proposalDate).toBe("2026-12-01");
+  expect((await writes(page)).filter((entry: { method: string }) => entry.method === "PATCH").at(-1).body.proposalDate).toBe(other);
 });

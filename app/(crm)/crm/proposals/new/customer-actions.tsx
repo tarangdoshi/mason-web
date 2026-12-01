@@ -6,7 +6,7 @@ import ProposalDocument, { ProposalFontSample } from "../../../../../components/
 import { pdfFilename, type ProposalDoc } from "../../../../../lib/proposals/document";
 import { inlinePhotos, prepareFonts, renderProposalPdf, warmPdf } from "../../../../../lib/proposals/pdf";
 import { loadProposalDocument, shareProposal, type ZohoNote } from "../actions";
-import { newItemKey } from "../../../../../lib/proposals/api-errors";
+import { newItemKey, onlineItemKey } from "../../../../../lib/proposals/api-errors";
 import FamilyView from "./family-view";
 import styles from "./family.module.css";
 
@@ -54,7 +54,7 @@ export default function CustomerActions({
   /** No signal (or earlier work still waiting): the document is built on the tablet and the share is queued. */
   queueMode?: boolean;
   offlineDoc?: () => ProposalDoc | null;
-  onQueueShare?: () => Promise<void>;
+  onQueueShare?: (key?: string) => Promise<void>;
   /** The customer link once a queued share has synced. */
   shareUrl?: string | null;
   /** The Zoho Note outcome of a share that synced from the queue. */
@@ -183,12 +183,12 @@ export default function CustomerActions({
   };
 
   /** No signal: queue the share, make the PDF here; the link follows when the share syncs. */
-  const queueShare = async () => {
+  const queueShare = async (key?: string) => {
     setError(null);
     onSharing(true);
     setShare({ stage: "working", label: "Making the PDF…" });
     try {
-      await onQueueShare?.();
+      await onQueueShare?.(key);
     } catch {
       onSharing(false);
       setShare({ stage: "idle" });
@@ -221,18 +221,19 @@ export default function CustomerActions({
     onSharing(true); // lock the screen first: an edit made during the share would not be in what is shared
     setShare({ stage: "working", label: "Sharing…" });
     let result: Awaited<ReturnType<typeof shareProposal>>;
+    const shareKey = newItemKey();
     try {
-      result = await shareProposal(proposalId, newItemKey());
+      result = await shareProposal(proposalId, onlineItemKey(shareKey));
     } catch {
-      // The connection dropped before the server answered: queue it instead (sharing again is harmless).
+      // The connection dropped before the server answered: queue it with the same key (the API replays it).
       onSharing(false);
-      return queueShare();
+      return queueShare(shareKey);
     }
     if (!result.ok && result.retryable) {
-      // A passing problem (or the server still finishing this share): queue it and retry later.
+      // A passing problem (or the server still finishing this share): queue it and retry later, same key.
       onSharing(false);
       setShare({ stage: "idle" });
-      return queueShare();
+      return queueShare(shareKey);
     }
     if (!result.ok || !result.shareUrl) {
       onSharing(false);

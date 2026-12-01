@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { ApiError } from "./api";
-import { ASK_ADMIN, codedMessage, COLLECTION_GUARD, idempotencyHeaders, isRetryable, isRetryLater, queuedItemKey } from "./proposals/api-errors";
+import { ASK_ADMIN, codedMessage, COLLECTION_GUARD, idempotencyHeaders, isRetryable, isRetryLater, onlineItemKey, queuedItemKey } from "./proposals/api-errors";
 import { withCachedPriceList, type CachedPriceList, type OfflineBundle } from "./proposals/offline/bundle";
 import { enqueue, memoryStore, newLocalRef, syncQueue, type CreateAttempt, type Executors } from "./proposals/offline/queue";
 import { cleanEtag, fetchStaffPriceList } from "./proposals/price-list";
@@ -186,4 +186,48 @@ test("api client keeps the API's error code", async () => {
   } finally {
     globalThis.fetch = original;
   }
+});
+
+test("review 1/5: an online action that falls back to the queue sends exactly the same Idempotency-Key", async () => {
+  const item = "w-11111111-2222-4333-8444-555555555555";
+  const store = memoryStore();
+  const ref = newLocalRef(() => "r9");
+  await store.setServerId(ref, "srv-9");
+  for (const op of [{ kind: "share", ref }, { kind: "accept", ref, option: "essential" }, { kind: "lost", ref, reason: "price", note: "" }] as const) {
+    await enqueue(store, op, Date.now, () => item);
+  }
+  const queued = (await store.ops()).map((op) => queuedItemKey(op));
+  assert.deepEqual(queued, [onlineItemKey(item), onlineItemKey(item), onlineItemKey(item)]);
+  for (const step of ["share", "accept", "lost"] as const) assert.deepEqual(idempotencyHeaders(onlineItemKey(item), step), idempotencyHeaders(queued[0], step));
+  const builder = read("app/(crm)/crm/proposals/new/proposal-builder.tsx");
+  assert.match(builder, /acceptProposal\(idRef\.current, option, onlineItemKey\(acceptKey\)\)/);
+  assert.match(builder, /enqueue\(\{ kind: "accept", ref: proposalRef, option \}, acceptKey\)/);
+  assert.match(builder, /markProposalLost\(idRef\.current, reason, note, onlineItemKey\(lostKey\)\)/);
+  assert.match(builder, /enqueue\(\{ kind: "lost", ref: proposalRef, reason, note \}, lostKey\)/);
+  assert.match(builder, /enqueue\(\{ kind: "share", ref: proposalRef \}, shareKey\)/);
+  const share = read("app/(crm)/crm/proposals/new/customer-actions.tsx");
+  assert.match(share, /shareProposal\(proposalId, onlineItemKey\(shareKey\)\)/);
+  assert.equal((share.match(/return queueShare\(shareKey\);/g) ?? []).length, 2);
+});
+
+test("review 2: a refused create releases its recorded attempt, so the corrected draft is created next", async () => {
+  const store = memoryStore();
+  const ref = newLocalRef(() => "r10");
+  await enqueue(store, { kind: "save", ref, draft: draft("Bad") }, Date.now, () => "w-bad");
+  const executors = { async save() { return { status: "failed" as const, error: "Invalid proposal input." }; } } as unknown as Executors;
+  await syncQueue(store, executors);
+  assert.equal(await store.createAttempt(ref), null);
+  // A create that went through (id known) but failed later keeps nothing pinned either way.
+});
+
+test("review 3: the Zoho Lead ID stays fixed while a create's outcome is unknown", () => {
+  const builder = read("app/(crm)/crm/proposals/new/proposal-builder.tsx");
+  assert.match(builder, /readOnly=\{ref !== null \|\| pendingLead !== null\}/);
+  assert.match(builder, /setPendingLead\(pendingCreate\.current\?\.draft\.zohoLeadId \?\? null\)/);
+});
+
+test("review 4: configuration 503s are shown, not queued forever", () => {
+  for (const code of ["SHARE_LINKS_NOT_CONFIGURED", "PDF_STORAGE_NOT_CONFIGURED", "PAYMENTS_SCHEMA_NOT_READY"]) assert.equal(isRetryable(api(503, code)), false, code);
+  assert.equal(isRetryable(api(503, "PRICE_LIST_UNAVAILABLE")), true);
+  assert.equal(isRetryable(api(503)), true);
 });

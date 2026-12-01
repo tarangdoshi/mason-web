@@ -97,7 +97,8 @@ const idbStore: OfflineStore = {
   serverId: async (ref) => (await kv.get<string>(`id:${ref}`)) ?? null,
   setServerId: (ref, id) => kv.set(`id:${ref}`, id),
   createAttempt: async (ref) => (await kv.get<CreateAttempt>(`create:${ref}`)) ?? null,
-  setCreateAttempt: (ref, attempt) => kv.set(`create:${ref}`, attempt)
+  setCreateAttempt: (ref, attempt) => kv.set(`create:${ref}`, attempt),
+  clearCreateAttempt: (ref) => kv.delete(`create:${ref}`)
 };
 
 let chosen: Promise<OfflineStore> | null = null;
