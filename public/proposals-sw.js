@@ -140,8 +140,9 @@ self.addEventListener("fetch", (event) => {
           await cache.put(url.pathname, response.clone());
           return response;
         }
-        // Too many requests for now: a returning customer still sees the copy they opened before.
-        if (response.status === 429) return (await caches.match(url.pathname, { cacheName: OPEN })) || response;
+        // Too many requests, or the limiter's store is down (503, fails closed): a returning customer still sees
+        // the copy they opened before.
+        if (response.status === 429 || response.status === 503) return (await caches.match(url.pathname, { cacheName: OPEN })) || response;
         return response;
       } catch {
         return (await caches.match(url.pathname, { cacheName: OPEN })) || offlinePage();
