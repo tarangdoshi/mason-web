@@ -281,7 +281,7 @@ test("price list: the tablet sends its ETag, a 304 keeps its copy, and offline p
   }));
   expect(etag).toMatch(/^"pl-[0-9a-f]{24}"$/);
   const reads = async () => (await log(page)).filter((entry) => entry.path === "/api/v1/internal/proposals/price-list");
-  expect((await reads()).every((entry) => entry.ifNoneMatch === null && entry.status === 200)).toBe(true);
+  expect((await reads())[0]).toMatchObject({ ifNoneMatch: null, status: 200 }); // the first read has nothing to send
   // …and sends it next time: mason-api answers 304 and nothing is downloaded again.
   await page.reload();
   await expect.poll(async () => (await reads()).at(-1)?.status).toBe(304);

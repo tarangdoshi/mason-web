@@ -18,10 +18,10 @@ const LEASE_MS = 60_000;
 const STALE_AFTER = 3;
 const TAB = typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : String(Math.random());
 
-const fromResult = (result: { ok: boolean; error?: string; retryable?: boolean; id?: string | null }, data: unknown, id?: string | null): OpResult =>
+const fromResult = (result: { ok: boolean; error?: string; retryable?: boolean; id?: string | null; createRefused?: boolean }, data: unknown, id?: string | null): OpResult =>
   result.ok ? { status: "done", id: id ?? undefined, data }
     : result.retryable ? { status: "offline", id }
-    : { status: "failed", error: result.error ?? "Refused by the server.", id };
+    : { status: "failed", error: result.error ?? "Refused by the server.", id, ...(result.createRefused ? { createRefused: true } : {}) };
 
 const executors: Executors = {
   async save(serverId, draft, key, create) {

@@ -307,8 +307,9 @@ export default function ProposalBuilder({ isAdmin, initialZohoLeadId, today, sta
       return;
     }
     inFlight.current = false;
-    // The create is settled once the server answered with an id, or refused it (a refusal releases the key).
-    if (result.id || !(!result.ok && result.retryable)) pendingCreate.current = null;
+    // The create is settled once the server answered with an id, or refused the create itself (a refusal releases
+    // the key). A failure before anything was sent (session ended) keeps it, so the next tap replays it.
+    if (result.id || (!result.ok && result.createRefused)) pendingCreate.current = null;
     setPendingLead(pendingCreate.current?.draft.zohoLeadId ?? null);
     if (result.id) {
       idRef.current = result.id;

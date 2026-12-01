@@ -52,7 +52,8 @@ export type CreateAttempt = { key: string; draft: BuilderDraft };
 export type OpResult =
   | { status: "done"; id?: string; data?: unknown; totals?: Totals }
   | { status: "offline"; id?: string | null }
-  | { status: "failed"; error: string; id?: string | null };
+  /** `createRefused`: the API refused the create itself (not a failure before sending), so its attempt is dropped. */
+  | { status: "failed"; error: string; id?: string | null; createRefused?: boolean };
 
 /** `key`: the item's Idempotency-Key base, the same on every retry of that item. */
 export type Executors = {
@@ -156,7 +157,8 @@ export async function syncQueue(store: OfflineStore, executors: Executors, optio
     }
     if (result.status === "failed") {
       // A refused create released its key on the API: the corrected draft is created next time, not the old one.
-      if (create && !id) await store.clearCreateAttempt(op.ref);
+      // Only an API refusal: a failure before anything was sent (session ended) keeps the attempt to replay.
+      if (create && !id && result.createRefused) await store.clearCreateAttempt(op.ref);
       await store.put({ ...op, error: result.error });
       blocked.add(op.ref);
       firstError ??= result.error;

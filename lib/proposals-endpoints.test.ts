@@ -214,10 +214,35 @@ test("review 2: a refused create releases its recorded attempt, so the corrected
   const store = memoryStore();
   const ref = newLocalRef(() => "r10");
   await enqueue(store, { kind: "save", ref, draft: draft("Bad") }, Date.now, () => "w-bad");
-  const executors = { async save() { return { status: "failed" as const, error: "Invalid proposal input." }; } } as unknown as Executors;
+  const executors = { async save() { return { status: "failed" as const, error: "Invalid proposal input.", createRefused: true }; } } as unknown as Executors;
   await syncQueue(store, executors);
   assert.equal(await store.createAttempt(ref), null);
-  // A create that went through (id known) but failed later keeps nothing pinned either way.
+});
+
+test("re-review: a failure before the create is sent (session ended) keeps the attempt, so no second proposal", async () => {
+  const store = memoryStore();
+  const ref = newLocalRef(() => "r11");
+  await enqueue(store, { kind: "save", ref, draft: draft("First") }, Date.now, () => "w-first");
+  const keys: (string | undefined)[] = [];
+  let call = 0;
+  const executors = {
+    async save(_id: string | null, _d: BuilderDraft, _k: string, create?: CreateAttempt | null) {
+      keys.push(create?.key);
+      call += 1;
+      if (call === 1) return { status: "offline" as const }; // answer lost: outcome unknown
+      if (call === 2) return { status: "failed" as const, error: "Your session has ended. Sign in again." }; // nothing sent
+      return { status: "done" as const, id: "srv-11" };
+    }
+  } as unknown as Executors;
+  await syncQueue(store, executors);
+  await syncQueue(store, executors);
+  await enqueue(store, { kind: "save", ref, draft: draft("Second") }); // edited meanwhile
+  await syncQueue(store, executors, { retryFailed: true });
+  assert.deepEqual(keys, ["w-first.v0", "w-first.v0", "w-first.v0"], "the same create every time");
+  const actions = read("app/(crm)/crm/proposals/actions.ts");
+  assert.match(actions, /const createRefused = creating && error instanceof ApiError && !retryable\(error\);/);
+  const builder = read("app/(crm)/crm/proposals/new/proposal-builder.tsx");
+  assert.match(builder, /if \(result\.id \|\| \(!result\.ok && result\.createRefused\)\) pendingCreate\.current = null;/);
 });
 
 test("review 3: the Zoho Lead ID stays fixed while a create's outcome is unknown", () => {

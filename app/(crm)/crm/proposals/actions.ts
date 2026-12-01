@@ -25,7 +25,9 @@ type ProposalRecord = {
 
 export type PriceResult =
   | { ok: true; id: string; essentialPaise: number | null; addonPaise: number | null; priceListVersion: string | null; dateSaved: boolean }
-  | { ok: false; id: string | null; error: string; retryable?: boolean };
+  /** `createRefused`: the API itself refused the create (its key is released), so the next create may use a new
+      key. Never set when nothing was sent (session ended, flag off) or the outcome is unknown. */
+  | { ok: false; id: string | null; error: string; retryable?: boolean; createRefused?: boolean };
 
 export type OverrideResult =
   | { ok: true; essentialPaise: number | null; addonPaise: number | null; reason: string }
@@ -71,14 +73,17 @@ export async function saveAndPriceProposal(id: string | null, draft: BuilderDraf
   // A create already attempted for this proposal (queued work) is resent exactly, so the API replays it.
   const first = create && !draftProblem(create.draft) ? create : null;
   let proposalId = id;
+  let creating = false;
   try {
     if (proposalId === null) {
+      creating = true;
       const createDraft = first?.draft ?? draft;
       const created = await apiFetch<{ data: ProposalRecord }>("/api/v1/internal/proposals", {
         method: "POST", token: auth.token, body: { zohoLeadId: createDraft.zohoLeadId.trim(), ...draftBody(createDraft) },
         headers: idempotencyHeaders(first?.key ?? key, "create")
       });
       proposalId = created.data.id;
+      creating = false;
       if (first && JSON.stringify(draftBody(first.draft)) !== JSON.stringify(body)) {
         await apiFetch(`/api/v1/internal/proposals/${proposalId}`, { method: "PATCH", token: auth.token, body, headers: idempotencyHeaders(key, "save") });
       }
@@ -94,7 +99,8 @@ export async function saveAndPriceProposal(id: string | null, draft: BuilderDraf
       priceListVersion: proposal.priceListVersion, dateSaved: proposal.proposalDate !== undefined && proposal.proposalDate === body.proposalDate
     };
   } catch (error) {
-    return { ok: false, id: proposalId, error: message(error), retryable: retryable(error) };
+    const createRefused = creating && error instanceof ApiError && !retryable(error);
+    return { ok: false, id: proposalId, error: message(error), retryable: retryable(error), ...(createRefused ? { createRefused: true } : {}) };
   }
 }
 
