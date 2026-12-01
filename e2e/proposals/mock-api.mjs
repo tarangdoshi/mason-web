@@ -3,7 +3,7 @@
 // (lib/proposals/pricing.ts, itself checked against the API engine's own outputs). Prices are made up:
 // every component ₹1,000 a unit, manpower & shipping ₹5,250, totals rounded up to …999.
 import { createServer } from "node:http";
-import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { priceProposal, DEFAULT_PRICING_CONFIG } from "../../lib/proposals/pricing.ts";
 import { PROPOSAL_COMPONENT_KEYS } from "../../lib/proposals/components.ts";
 
@@ -30,10 +30,17 @@ const priceList = {
     { component: "vertical-grab-bars", variant: "Long", unitPaise: 100_000 }
   ]
 };
-let priceListAvailable = true; // POST /__no-price-list → the price-list read answers 404 (endpoint not built yet)
+let priceListAvailable = true; // POST /__no-price-list → the price-list read answers 503 PRICE_LIST_UNAVAILABLE
 let priceDelta = 0; // POST /__price-delta {paise} → the server list differs from the tablet's (re-priced on sync)
 let failNextPatch = false; // POST /__fail-next-patch → the next PATCH answers 500 (a passing server error)
-let lostSupport = true; // POST /__no-lost → POST /:id/lost answers a bare 404 (endpoint not built yet)
+// Idempotency-Key, as mason-api src/proposals/idempotency.ts: per staff user; a 2xx is stored and replayed for the same
+// route + request; the same key on a different request is 422; a failed request releases its key.
+const idempotent = new Map();
+let loseNext = null; // POST /__lose-next {route} → that write runs, then the connection drops before the answer
+let inProgressNext = null; // POST /__in-progress-next {route} → that write answers 409 IDEMPOTENCY_IN_PROGRESS once
+let agentAssigned = true; // POST /__agent-unassigned → agent Accept answers 403 NOT_ASSIGNED
+let collectionGuard = false; // POST /__collection-guard → Accept answers 409 COLLECTION_ON_EARLIER_PROPOSAL
+const listEtag = () => `"pl-${createHash("sha256").update(JSON.stringify([priceList, DEFAULT_PRICING_CONFIG])).digest("hex").slice(0, 24)}"`;
 let zohoNote = "added"; // POST /__zoho-note {value} → what POST /:id/share reports for the Zoho Note
 // As mason-api src/proposals/web-identity.ts: HMAC-SHA256(secret, `${ts}\n${METHOD}\n${path}`), ±300 s.
 const signingSecret = (process.env.PROPOSALS_WEB_SIGNING_SECRET ?? "").trim();
@@ -93,13 +100,17 @@ createServer(async (req, res) => {
   const url = new URL(req.url, "http://x");
   if (url.pathname === "/__log") return send(res, 200, { data: log });
   if (url.pathname === "/__reset") {
-    log.length = 0; proposals.clear(); failNextPrice = false; dateSupport = false; priceListAvailable = true; priceDelta = 0; failNextPatch = false; lostSupport = true; zohoNote = "added";
+    log.length = 0; proposals.clear(); failNextPrice = false; dateSupport = false; priceListAvailable = true; priceDelta = 0; failNextPatch = false; zohoNote = "added";
+    idempotent.clear(); loseNext = null; inProgressNext = null; agentAssigned = true; collectionGuard = false;
     return send(res, 200, {});
   }
   if (url.pathname === "/__no-price-list") { priceListAvailable = false; return send(res, 200, {}); }
   if (url.pathname === "/__price-delta") { priceDelta = Number(body?.paise ?? 0); return send(res, 200, {}); }
   if (url.pathname === "/__fail-next-patch") { failNextPatch = true; return send(res, 200, {}); }
-  if (url.pathname === "/__no-lost") { lostSupport = false; return send(res, 200, {}); }
+  if (url.pathname === "/__lose-next") { loseNext = String(body?.route ?? ""); return send(res, 200, {}); }
+  if (url.pathname === "/__in-progress-next") { inProgressNext = String(body?.route ?? ""); return send(res, 200, {}); }
+  if (url.pathname === "/__agent-unassigned") { agentAssigned = false; return send(res, 200, {}); }
+  if (url.pathname === "/__collection-guard") { collectionGuard = true; return send(res, 200, {}); }
   if (url.pathname === "/__zoho-note") { zohoNote = String(body?.value ?? "added"); return send(res, 200, {}); }
   if (url.pathname === "/__fail-next-price") { failNextPrice = true; return send(res, 200, {}); }
   if (url.pathname === "/__date-support") { dateSupport = true; return send(res, 200, {}); }
@@ -115,16 +126,55 @@ createServer(async (req, res) => {
   }
   const user = staff[(req.headers.authorization || "").replace("Bearer ", "")];
   if (!user) return send(res, 401, { error: "Unauthorized" });
-  log.push({ method: req.method, path: url.pathname, role: user.role, body });
+  const key = req.headers["idempotency-key"];
+  const entry = { method: req.method, path: url.pathname, role: user.role, body, idempotencyKey: key ?? null, ifNoneMatch: req.headers["if-none-match"] ?? null };
+  log.push(entry);
   if (url.pathname === "/api/v1/internal/auth/me") return send(res, 200, { data: user });
 
   if (url.pathname === "/api/v1/internal/proposals/price-list" && req.method === "GET") {
-    if (!priceListAvailable) return send(res, 404, { error: "Not Found" });
-    return send(res, 200, { data: { ...priceList, config: DEFAULT_PRICING_CONFIG } });
+    if (!priceListAvailable) return send(res, 503, { error: "Price list unavailable.", code: "PRICE_LIST_UNAVAILABLE" });
+    const etag = listEtag();
+    const match = req.headers["if-none-match"];
+    entry.status = typeof match === "string" && match.split(",").map((value) => value.trim().replace(/^W\//, "")).includes(etag) ? 304 : 200;
+    if (entry.status === 304) { res.writeHead(304, { etag, "cache-control": "private, no-cache" }); return res.end(); }
+    res.writeHead(200, { "content-type": "application/json", etag, "cache-control": "private, no-cache" });
+    return res.end(JSON.stringify({ data: { ...priceList, config: DEFAULT_PRICING_CONFIG } }));
   }
   const match = url.pathname.match(/^\/api\/v1\/internal\/proposals(?:\/([0-9a-f-]{36}))?(?:\/(price|override|share|accept|lost))?$/);
   if (!match) return send(res, 404, { error: "Not found" });
   const [, id, action] = match;
+  const route = !id && req.method === "POST" ? "create" : !action && req.method === "PATCH" ? "save" : ["share", "accept", "lost"].includes(action) && req.method === "POST" ? action : null;
+  if (route && key !== undefined) {
+    if (typeof key !== "string" || !/^[A-Za-z0-9_.:-]{8,128}$/.test(key)) return send(res, 400, { error: "Idempotency-Key must be 8–128 letters, digits or _ . : -", code: "INVALID_IDEMPOTENCY_KEY" });
+    const hash = createHash("sha256").update(JSON.stringify([route, id ?? null, body ?? null])).digest("hex");
+    const stored = idempotent.get(`${user.id}|${key}`);
+    if (stored && (stored.route !== route || stored.hash !== hash)) return send(res, 422, { error: "This Idempotency-Key was already used for a different request.", code: "IDEMPOTENCY_KEY_REUSED" });
+    if (stored) {
+      entry.replayed = true;
+      res.writeHead(stored.status, { "content-type": "application/json", "idempotent-replayed": "true" });
+      return res.end(JSON.stringify(stored.body));
+    }
+    if (inProgressNext === route) {
+      inProgressNext = null;
+      entry.inProgress = true;
+      return send(res, 409, { error: "The first request with this Idempotency-Key is still running; retry shortly.", code: "IDEMPOTENCY_IN_PROGRESS" });
+    }
+    const plain = res;
+    const lose = loseNext === route;
+    if (lose) loseNext = null;
+    // Store a 2xx for replay; a lost answer still stores it (the write committed), then drops the connection.
+    res = { writeHead() {}, end() {} };
+    const store = (status, data) => {
+      if (status >= 200 && status < 300) idempotent.set(`${user.id}|${key}`, { route, hash, status, body: data });
+      if (lose) { entry.lost = true; return plain.socket.destroy(); }
+      send(plain, status, data);
+    };
+    return handleWrite(store);
+  }
+  return handleWrite((status, data) => send(res, status, data));
+
+  function handleWrite(respond) {
+  const send = (_res, status, data) => respond(status, data);
   if (!id && req.method === "POST") {
     const proposal = { id: randomUUID(), status: "DRAFT", shareToken: randomUUID().replace(/-/g, "").slice(0, 22), ...known(body), essentialTotalPaise: null, addonTotalPaise: null, priceListVersion: null, override: null };
     proposals.set(proposal.id, proposal);
@@ -140,8 +190,10 @@ createServer(async (req, res) => {
     return send(res, 200, { data: { ...proposal, zohoNote } });
   }
   if (action === "accept") {
-    // As mason-api today: ADMIN only, SHARED only, idempotent for the same option.
-    if (user.role !== "ADMIN") return send(res, 403, { error: "Only an admin can accept a proposal.", code: "FORBIDDEN" });
+    // As mason-api #56: ADMIN always; an AGENT on their own lead at the computed price. SHARED only, idempotent for the same option.
+    if (user.role !== "ADMIN" && proposal.override) return send(res, 403, { error: "The price was overridden; only an admin can accept it.", code: "ADMIN_REQUIRED_OVERRIDE" });
+    if (user.role !== "ADMIN" && !agentAssigned) return send(res, 403, { error: "This lead is not assigned to you.", code: "NOT_ASSIGNED" });
+    if (collectionGuard) return send(res, 409, { error: "A payment has already been collected against an earlier accepted proposal for this lead.", code: "COLLECTION_ON_EARLIER_PROPOSAL" });
     const option = body?.option;
     if (option !== "essential" && option !== "essential_addon") return send(res, 400, { error: "Invalid proposal input." });
     if (proposal.status === "ACCEPTED") {
@@ -154,7 +206,6 @@ createServer(async (req, res) => {
     return send(res, 200, { data: { proposal, commercialCaseId: proposal.commercialCaseId } });
   }
   if (action === "lost") {
-    if (!lostSupport) return send(res, 404, { error: "Not Found" });
     const reasons = ["price", "timing", "family_decision", "not_needed", "other"];
     if (!reasons.includes(body?.reason) || (body.reason === "other" && !(body.note ?? "").trim())) return send(res, 400, { error: "Invalid proposal input." });
     if (proposal.status === "ACCEPTED") return send(res, 409, { error: "An accepted proposal cannot be marked lost.", code: "ALREADY_ACCEPTED" });
@@ -190,4 +241,5 @@ createServer(async (req, res) => {
     return send(res, 200, { data: proposal });
   }
   return send(res, 405, { error: "Method not allowed" });
+  }
 }).listen(port, "127.0.0.1", () => console.log(`mock proposals api on ${port}`));

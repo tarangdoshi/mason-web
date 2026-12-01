@@ -6,6 +6,7 @@ import ProposalDocument, { ProposalFontSample } from "../../../../../components/
 import { pdfFilename, type ProposalDoc } from "../../../../../lib/proposals/document";
 import { inlinePhotos, prepareFonts, renderProposalPdf, warmPdf } from "../../../../../lib/proposals/pdf";
 import { loadProposalDocument, shareProposal, type ZohoNote } from "../actions";
+import { newItemKey } from "../../../../../lib/proposals/api-errors";
 import FamilyView from "./family-view";
 import styles from "./family.module.css";
 
@@ -221,10 +222,16 @@ export default function CustomerActions({
     setShare({ stage: "working", label: "Sharing…" });
     let result: Awaited<ReturnType<typeof shareProposal>>;
     try {
-      result = await shareProposal(proposalId);
+      result = await shareProposal(proposalId, newItemKey());
     } catch {
       // The connection dropped before the server answered: queue it instead (sharing again is harmless).
       onSharing(false);
+      return queueShare();
+    }
+    if (!result.ok && result.retryable) {
+      // A passing problem (or the server still finishing this share): queue it and retry later.
+      onSharing(false);
+      setShare({ stage: "idle" });
       return queueShare();
     }
     if (!result.ok || !result.shareUrl) {

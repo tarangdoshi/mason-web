@@ -1,10 +1,13 @@
 export class ApiError extends Error {
   status: number;
+  /** The API's machine-readable error code (e.g. "NOT_ASSIGNED"), when it sent one. */
+  code?: string;
 
-  constructor(message: string, status: number) {
+  constructor(message: string, status: number, code?: string) {
     super(message);
     this.name = "ApiError";
     this.status = status;
+    this.code = code;
   }
 }
 
@@ -20,6 +23,7 @@ type ApiFetchOptions = {
   token?: string;
   body?: unknown;
   cache?: RequestCache;
+  headers?: Record<string, string>;
 };
 
 export async function apiFetch<T>(path: string, options: ApiFetchOptions = {}): Promise<T> {
@@ -34,6 +38,8 @@ export async function apiFetch<T>(path: string, options: ApiFetchOptions = {}): 
     headers.set("Authorization", `Bearer ${options.token}`);
   }
 
+  for (const [name, value] of Object.entries(options.headers ?? {})) headers.set(name, value);
+
   const response = await fetch(`${getApiBaseUrl()}${path}`, {
     method: options.method ?? "GET",
     headers,
@@ -43,15 +49,17 @@ export async function apiFetch<T>(path: string, options: ApiFetchOptions = {}): 
 
   if (!response.ok) {
     let message = "Request failed.";
+    let code: string | undefined;
 
     try {
-      const payload = (await response.json()) as { error?: string };
+      const payload = (await response.json()) as { error?: string; code?: unknown };
       message = payload.error || message;
+      code = typeof payload.code === "string" ? payload.code : undefined;
     } catch {
       message = response.statusText || message;
     }
 
-    throw new ApiError(message, response.status);
+    throw new ApiError(message, response.status, code);
   }
 
   if (response.status === 204) {

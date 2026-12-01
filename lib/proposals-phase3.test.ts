@@ -241,15 +241,17 @@ test("queue: a throw is reported as such (an out-of-date page after a deploy), a
   assert.deepEqual(await syncQueue(store, later.executors), { state: "offline", done: 0, remaining: 1 });
 });
 
-test("accept is refused for non-admins before anything is sent; network failures are passing (review findings 2, 6)", () => {
+test("agent accept: an overridden price is refused before anything is sent; network failures are passing (review findings 2, 6; gap 9)", () => {
   const actions = read("app/(crm)/crm/proposals/actions.ts");
-  assert.match(actions, /if \(auth\.user\.role !== "ADMIN"\) return \{ ok: false, error: ACCEPT_ADMIN_ONLY \};/);
-  assert.match(actions, /if \(error instanceof TypeError\) return true;\n\s+return error instanceof ApiError && \(error\.status >= 500 \|\| error\.status === 429\);/);
+  assert.match(actions, /if \(auth\.user\.role !== "ADMIN"\) \{[\s\S]*?if \(current\.data\.override\) return \{ ok: false, error: ASK_ADMIN \};/);
+  assert.doesNotMatch(actions, /ACCEPT_ADMIN_ONLY/);
+  const errors = read("lib/proposals/api-errors.ts");
+  assert.match(errors, /if \(error instanceof TypeError\) return true;\n\s+return error instanceof ApiError && \(error\.status >= 500 \|\| error\.status === 429 \|\| isRetryLater\(error\)\);/);
   const shell = read("app/(crm)/crm/crm-shell.tsx");
   assert.match(shell, /\} catch \{\n\s+\/\/ fall through to sign out\n\s+\}\n\s+form\.dataset\.cleared = "1";\n\s+form\.requestSubmit\(\);/, "sign-out always submits");
   const builder = read("app/(crm)/crm/proposals/new/proposal-builder.tsx");
-  assert.match(builder, /if \(!isAdmin\) return ACCEPT_ADMIN_ONLY;\n\s+setDeciding\(true\);/, "checked before the share");
-  assert.match(builder, /blockedReason=\{!isAdmin \? ACCEPT_ADMIN_ONLY : null\}/);
+  assert.match(builder, /if \(!isAdmin && override\) return ASK_ADMIN;\n\s+setDeciding\(true\);/, "checked before the share");
+  assert.match(builder, /blockedReason=\{!isAdmin && override \? ASK_ADMIN : null\}/);
 });
 
 test("lost: picklist (CMO to refine) and note rules", () => {

@@ -1,7 +1,7 @@
 /* IndexedDB backing for the offline queue, plus the one open proposal (restored after an offline reload) and
    the clean-up run on logout. Browser only. */
 
-import { memoryStore, type OfflineStore, type QueuedOp } from "./queue";
+import { memoryStore, type CreateAttempt, type OfflineStore, type QueuedOp } from "./queue";
 
 const DB_NAME = "mason-proposals-offline";
 const DB_VERSION = 1;
@@ -95,7 +95,9 @@ const idbStore: OfflineStore = {
     return removed;
   },
   serverId: async (ref) => (await kv.get<string>(`id:${ref}`)) ?? null,
-  setServerId: (ref, id) => kv.set(`id:${ref}`, id)
+  setServerId: (ref, id) => kv.set(`id:${ref}`, id),
+  createAttempt: async (ref) => (await kv.get<CreateAttempt>(`create:${ref}`)) ?? null,
+  setCreateAttempt: (ref, attempt) => kv.set(`create:${ref}`, attempt)
 };
 
 let chosen: Promise<OfflineStore> | null = null;

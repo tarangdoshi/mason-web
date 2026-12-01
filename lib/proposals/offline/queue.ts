@@ -5,11 +5,14 @@
    No duplicates: a sync sends one op at a time and removes it only once the API confirmed it AND it was not
    changed meanwhile (a save edited while being sent keeps its newer draft and is sent again). The server id of
    a proposal created offline is recorded before anything else, so a retried op PATCHes instead of creating
-   again. Share and accept are idempotent on the API (same option), so replaying either is harmless.
+   again. Every queued item carries its own Idempotency-Key, sent on every retry of it (a save that took a newer
+   draft is a new request: its version is part of the key), so a request whose response was lost is replayed by
+   the API, never run twice.
    A refused op holds back only the later ops of the same proposal; other proposals still sync. */
 
 import type { BuilderDraft } from "../builder";
 import type { LostReason } from "../lost";
+import { newItemKey, queuedItemKey } from "../api-errors";
 
 export type AcceptOption = "essential" | "essential_addon";
 export type Totals = { essentialPaise: number | null; addonPaise: number | null };
@@ -22,20 +25,27 @@ export type Op =
   | { kind: "accept"; ref: string; option: AcceptOption }
   | { kind: "lost"; ref: string; reason: LostReason; note: string };
 
-/** `version` goes up each time a queued save takes a newer draft. */
-export type QueuedOp = Op & { seq: number; queuedAt: number; version?: number; error?: string };
+/** `version` goes up each time a queued save takes a newer draft. `key`: the item's Idempotency-Key base
+    (older items without one get a key from their seq and time). */
+export type QueuedOp = Op & { seq: number; queuedAt: number; key?: string; version?: number; error?: string };
 
 export interface OfflineStore {
   /** All queued ops, oldest first. */
   ops(): Promise<QueuedOp[]>;
-  add(op: Op & { queuedAt: number }): Promise<number>;
+  add(op: Op & { queuedAt: number; key?: string }): Promise<number>;
   put(op: QueuedOp): Promise<void>;
   remove(seq: number): Promise<void>;
   /** Removes the op only if it still has this version (one transaction); true when removed. */
   removeIfVersion(seq: number, version: number): Promise<boolean>;
   serverId(ref: string): Promise<string | null>;
   setServerId(ref: string, id: string): Promise<void>;
+  /** The first create sent for a proposal made offline (its key and draft), kept until the server id is known:
+      a retry replays exactly that create, so a lost response never makes a second proposal. */
+  createAttempt(ref: string): Promise<CreateAttempt | null>;
+  setCreateAttempt(ref: string, attempt: CreateAttempt): Promise<void>;
 }
+
+export type CreateAttempt = { key: string; draft: BuilderDraft };
 
 /** What one op did. `offline`: no connection (or a passing server problem): stop and try again later. */
 export type OpResult =
@@ -43,11 +53,13 @@ export type OpResult =
   | { status: "offline"; id?: string | null }
   | { status: "failed"; error: string; id?: string | null };
 
+/** `key`: the item's Idempotency-Key base, the same on every retry of that item. */
 export type Executors = {
-  save: (serverId: string | null, draft: BuilderDraft) => Promise<OpResult>;
-  share: (serverId: string) => Promise<OpResult>;
-  accept: (serverId: string, option: AcceptOption) => Promise<OpResult>;
-  lost: (serverId: string, reason: LostReason, note: string) => Promise<OpResult>;
+  /** `create`: with no server id yet, the create to send (then `draft` is saved over it if newer). */
+  save: (serverId: string | null, draft: BuilderDraft, key: string, create?: CreateAttempt | null) => Promise<OpResult>;
+  share: (serverId: string, key: string) => Promise<OpResult>;
+  accept: (serverId: string, option: AcceptOption, key: string) => Promise<OpResult>;
+  lost: (serverId: string, reason: LostReason, note: string, key: string) => Promise<OpResult>;
 };
 
 export const LOCAL_PREFIX = "local:";
@@ -63,7 +75,7 @@ export const PRICE_CHANGED = "The server priced this proposal differently from t
  * Adds an op. A save replaces the proposal's queued save when nothing for that proposal was queued after it
  * (only the latest draft matters), so a long offline session is one save, not hundreds.
  */
-export async function enqueue(store: OfflineStore, op: Op, now: () => number = Date.now): Promise<void> {
+export async function enqueue(store: OfflineStore, op: Op, now: () => number = Date.now, key: () => string = newItemKey): Promise<void> {
   if (op.kind === "save") {
     const forRef = (await store.ops()).filter((queued) => queued.ref === op.ref);
     const last = forRef.at(-1);
@@ -72,7 +84,7 @@ export async function enqueue(store: OfflineStore, op: Op, now: () => number = D
       return;
     }
   }
-  await store.add({ ...op, queuedAt: now() });
+  await store.add({ ...op, queuedAt: now(), key: key() });
 }
 
 export type SyncEvent = { op: QueuedOp; serverId: string; result: Extract<OpResult, { status: "done" }> };
@@ -117,11 +129,20 @@ export async function syncQueue(store: OfflineStore, executors: Executors, optio
     }
     let result: OpResult;
     let thrown = false;
+    const key = queuedItemKey(op);
+    let create: CreateAttempt | null = null;
+    if (op.kind === "save" && !known) {
+      create = await store.createAttempt(op.ref);
+      if (!create) {
+        create = { key, draft: op.draft };
+        await store.setCreateAttempt(op.ref, create);
+      }
+    }
     try {
-      result = op.kind === "save" ? await executors.save(known, op.draft)
-        : op.kind === "share" ? await executors.share(known!)
-        : op.kind === "accept" ? await executors.accept(known!, op.option)
-        : await executors.lost(known!, op.reason, op.note);
+      result = op.kind === "save" ? await executors.save(known, op.draft, key, create)
+        : op.kind === "share" ? await executors.share(known!, key)
+        : op.kind === "accept" ? await executors.accept(known!, op.option, key)
+        : await executors.lost(known!, op.reason, op.note, key);
     } catch {
       result = { status: "offline" };
       thrown = true;
@@ -161,6 +182,7 @@ export function memoryStore(): OfflineStore & { dump: () => { ops: QueuedOp[]; i
   let seq = 0;
   const ops = new Map<number, QueuedOp>();
   const ids = new Map<string, string>();
+  const creates = new Map<string, CreateAttempt>();
   return {
     async ops() { return [...ops.values()].sort((a, b) => a.seq - b.seq).map((op) => ({ ...op })); },
     async add(op) { seq += 1; ops.set(seq, { ...op, seq } as QueuedOp); return seq; },
@@ -174,6 +196,8 @@ export function memoryStore(): OfflineStore & { dump: () => { ops: QueuedOp[]; i
     },
     async serverId(ref) { return ids.get(ref) ?? null; },
     async setServerId(ref, id) { ids.set(ref, id); },
+    async createAttempt(ref) { return creates.get(ref) ?? null; },
+    async setCreateAttempt(ref, attempt) { creates.set(ref, attempt); },
     dump: () => ({ ops: [...ops.values()], ids: Object.fromEntries(ids) })
   };
 }
