@@ -20,6 +20,11 @@ export type LimitResult = { ok: boolean; count: number; limit: number; retryAfte
 /** Retry-After while the store is down: short, so customers come back as soon as it recovers. */
 export const STORE_DOWN_RETRY_SECONDS = 15;
 
+/** Marks the limiter's own 503, so the service worker shows a saved copy only for it (not for any other 503). */
+export const STORE_DOWN_HEADER = "x-mason-limit";
+
+let lastStoreErrorLog = 0;
+
 export function pageLimit(value: string | undefined = process.env.PROPOSALS_PAGE_RATE_LIMIT): number {
   const parsed = Number(value);
   return Number.isInteger(parsed) && parsed > 0 ? parsed : PAGE_LIMIT_DEFAULT;
@@ -119,7 +124,10 @@ const unconfiguredStore: WindowStore = {
   }
 };
 
-export function defaultWindowStore(env: Record<string, string | undefined> = process.env): WindowStore {
+/** Literal `process.env.X` reads: Next inlines/exposes env to Edge middleware by spotting these exact expressions. */
+const runtimeEnv = () => ({ KV_REST_API_URL: process.env.KV_REST_API_URL, KV_REST_API_TOKEN: process.env.KV_REST_API_TOKEN, VERCEL: process.env.VERCEL });
+
+export function defaultWindowStore(env: Record<string, string | undefined> = runtimeEnv()): WindowStore {
   const url = env.KV_REST_API_URL;
   const token = env.KV_REST_API_TOKEN;
   if (url && token) return upstashWindowStore(url, token);
@@ -139,7 +147,11 @@ export async function limitPageView(ip: string, options: { store?: WindowStore; 
     return { ok: count <= limit, count, limit, retryAfterSeconds };
   } catch (error) {
     // No IP or key in the log: only that the limit could not be checked.
-    console.error(`proposalPageLimit: store unavailable, refusing (${error instanceof Error ? error.message : "error"})`);
+    // At most once a minute per instance (an outage would otherwise log every request). No IP or key.
+    if (at - lastStoreErrorLog >= WINDOW_MS) {
+      lastStoreErrorLog = at;
+      console.error(`proposalPageLimit: store unavailable, refusing (${error instanceof Error ? error.message : "error"})`);
+    }
     return { ok: false, count: 0, limit, retryAfterSeconds: STORE_DOWN_RETRY_SECONDS, storeDown: true };
   }
 }

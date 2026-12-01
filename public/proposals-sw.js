@@ -140,9 +140,9 @@ self.addEventListener("fetch", (event) => {
           await cache.put(url.pathname, response.clone());
           return response;
         }
-        // Too many requests, or the limiter's store is down (503, fails closed): a returning customer still sees
+        // Too many requests, or the limiter's store is down (its own 503, marked x-mason-limit: store-down): a returning customer still sees
         // the copy they opened before.
-        if (response.status === 429 || response.status === 503) return (await caches.match(url.pathname, { cacheName: OPEN })) || response;
+        if (response.status === 429 || (response.status === 503 && response.headers.get("x-mason-limit") === "store-down")) return (await caches.match(url.pathname, { cacheName: OPEN })) || response;
         return response;
       } catch {
         return (await caches.match(url.pathname, { cacheName: OPEN })) || offlinePage();

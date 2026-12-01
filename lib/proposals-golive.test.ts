@@ -69,8 +69,16 @@ test("store failure fails CLOSED: refused with storeDown and a short Retry-After
 });
 
 test("store choice: KV when configured; on Vercel without KV every check fails (closed); memory only off Vercel", async () => {
-  const kv = defaultWindowStore({ KV_REST_API_URL: "https://kv.example.test", KV_REST_API_TOKEN: "token-for-test", VERCEL: "1" });
-  assert.notEqual(kv, defaultWindowStore({}));
+  const realFetch = globalThis.fetch;
+  const urls: string[] = [];
+  globalThis.fetch = (async (url: string) => { urls.push(String(url)); return new Response(JSON.stringify([{ result: 7 }, { result: 1 }])); }) as unknown as typeof fetch;
+  try {
+    const kv = defaultWindowStore({ KV_REST_API_URL: "https://kv.example.test", KV_REST_API_TOKEN: "token-for-test", VERCEL: "1" });
+    assert.equal(await kv.increment("k", 60_000), 7);
+    assert.deepEqual(urls, ["https://kv.example.test/pipeline"], "the Upstash store was chosen");
+  } finally {
+    globalThis.fetch = realFetch;
+  }
   const unconfigured = defaultWindowStore({ VERCEL: "1" });
   await assert.rejects(unconfigured.increment("k", 60_000));
   assert.equal((await limitPageView("203.0.113.5", { store: unconfigured, limit: 30 })).storeDown, true);
@@ -139,7 +147,24 @@ test("middleware fails closed on Vercel: no KV store → 503 + Retry-After; no c
     assert.equal(refused.status, 503);
     assert.equal(refused.headers.get("retry-after"), String(STORE_DOWN_RETRY_SECONDS));
     assert.equal(refused.headers.get("cache-control"), "no-store");
+    assert.equal(refused.headers.get("x-mason-limit"), "store-down");
     assert.equal((await middleware(new NextRequest(url))).status, 503);
+    // KV configured but the store errors: the same 503 end to end.
+    process.env.KV_REST_API_URL = "https://kv.example.test";
+    process.env.KV_REST_API_TOKEN = "token-for-test";
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = (async () => new Response("down", { status: 500 })) as unknown as typeof fetch;
+    try {
+      const down = await middleware(new NextRequest(url, { headers: { "x-real-ip": "192.0.2.91" } }));
+      assert.equal(down.status, 503);
+      assert.equal(down.headers.get("x-mason-limit"), "store-down");
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+    // Off Vercel with no trusted proxy: nothing to key on, so the request passes (by design, documented).
+    delete process.env.VERCEL;
+    delete process.env.KV_REST_API_URL;
+    assert.equal((await middleware(new NextRequest(url))).status, 200);
   } finally {
     for (const key of keys) {
       if (saved[key] === undefined) delete process.env[key];
@@ -198,6 +223,6 @@ test("middleware: any method other than GET/HEAD on /p/ is 405 (never rendered, 
   }
 });
 
-test("service worker: a 429 or 503 on /p/ shows the copy opened before, if there is one", () => {
-  assert.match(read("public/proposals-sw.js"), /if \(response\.status === 429 \|\| response\.status === 503\) return \(await caches\.match\(url\.pathname, \{ cacheName: OPEN \}\)\) \|\| response;/);
+test("service worker: a 429, or the limiter's own 503, on /p/ shows the copy opened before, if there is one", () => {
+  assert.match(read("public/proposals-sw.js"), /if \(response\.status === 429 \|\| \(response\.status === 503 && response\.headers\.get\("x-mason-limit"\) === "store-down"\)\) return \(await caches\.match\(url\.pathname, \{ cacheName: OPEN \}\)\) \|\| response;/);
 });

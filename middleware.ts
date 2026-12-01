@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { proposalsEnabled } from "./lib/proposals/flag";
-import { clientIp, limitPageView, STORE_DOWN_RETRY_SECONDS } from "./lib/proposals/rate-limit";
+import { clientIp, limitPageView, STORE_DOWN_HEADER, STORE_DOWN_RETRY_SECONDS } from "./lib/proposals/rate-limit";
 
 /* Runs only for the customer proposal page (/p/…): a per-client-IP limit before the page renders and makes its
    signed call to mason-api (lib/proposals/rate-limit.ts). Does nothing while the Proposal Builder flag is off. */
@@ -40,6 +40,6 @@ export async function middleware(request: NextRequest) {
 function unavailable(retryAfterSeconds: number) {
   return new NextResponse("This page is busy right now. Please open the link again in a moment.", {
     status: 503,
-    headers: { "content-type": "text/plain; charset=utf-8", "retry-after": String(retryAfterSeconds), ...QUIET_HEADERS }
+    headers: { "content-type": "text/plain; charset=utf-8", "retry-after": String(retryAfterSeconds), [STORE_DOWN_HEADER]: "store-down", ...QUIET_HEADERS }
   });
 }

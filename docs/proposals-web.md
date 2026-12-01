@@ -212,9 +212,10 @@ always uses the JPEG. `AbortSignal.timeout` falls back to an AbortController whe
   **Store:** Upstash Redis from the Vercel Marketplace, connected to aegis-living-web for Production and Preview
   (`KV_REST_API_URL`, `KV_REST_API_TOKEN`), so the limit holds across Edge instances. Off Vercel without it
   (local dev, tests), an in-memory window.
-  **Fails closed:** if the store errors or times out (1.5 s), or on Vercel no store is configured, or a request
-  has no client IP, middleware answers **503** with `Retry-After: 15` instead of letting the request through
-  unlimited. The service worker shows a returning customer the copy they opened before, as for a 429.
+  **Fails closed:** if the store errors or times out (1.5 s), or on Vercel no store is configured, or (on Vercel) a
+  request has no client IP, middleware answers **503** with `Retry-After: 15` instead of letting the request through
+  unlimited. That 503 carries `x-mason-limit: store-down`; only then (and on a 429) does the service worker show a
+  returning customer the copy they opened before. Store errors are logged at most once a minute per instance.
 * **Zoho note on share**: the share response's `zohoNote` shows as a neutral chip — "Zoho note pending",
   "Zoho note added" or "Zoho note not added yet" — never as an error (the share itself succeeded).
 
@@ -303,7 +304,7 @@ for staff preview, and resolve gap 3 (done on the api side: signed calls; see "G
   missing; logout clears the queue and every cache.
 
 * `lib/proposals-golive.test.ts`: signature vs mason-api's own vector, no secret in client code, trusted client
-  IP, the per-IP window (refusal, reset, other IPs, hashed keys), fail-open, the Upstash pipeline, middleware
+  IP, the per-IP window (refusal, reset, other IPs, hashed keys), fail-closed (store error, no KV on Vercel, no IP on Vercel), the Upstash pipeline, middleware
   (429 + Retry-After, `/p/` only, inactive with the flag off), the Zoho note chip.
 * `e2e/proposals/golive.spec.ts`: the customer page's view call verified as signed by the mock (as mason-api
   verifies it) while browser events are unsigned and nothing about signing reaches the page; a "pending" Zoho
