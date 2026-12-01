@@ -18,32 +18,32 @@ const LEASE_MS = 60_000;
 const STALE_AFTER = 3;
 const TAB = typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : String(Math.random());
 
-const fromResult = (result: { ok: boolean; error?: string; retryable?: boolean; id?: string | null }, data: unknown, id?: string | null): OpResult =>
+const fromResult = (result: { ok: boolean; error?: string; retryable?: boolean; id?: string | null; createRefused?: boolean }, data: unknown, id?: string | null): OpResult =>
   result.ok ? { status: "done", id: id ?? undefined, data }
     : result.retryable ? { status: "offline", id }
-    : { status: "failed", error: result.error ?? "Refused by the server.", id };
+    : { status: "failed", error: result.error ?? "Refused by the server.", id, ...(result.createRefused ? { createRefused: true } : {}) };
 
 const executors: Executors = {
-  async save(serverId, draft) {
+  async save(serverId, draft, key, create) {
     if (!navigator.onLine) return { status: "offline" };
-    const result = await saveAndPriceProposal(serverId, draft);
+    const result = await saveAndPriceProposal(serverId, draft, key, create);
     const outcome = fromResult(result, result, result.id);
     return outcome.status === "done" && result.ok ? { ...outcome, totals: { essentialPaise: result.essentialPaise, addonPaise: result.addonPaise } } : outcome;
   },
-  async share(serverId) {
+  async share(serverId, key) {
     if (!navigator.onLine) return { status: "offline" };
-    const result = await shareProposal(serverId);
+    const result = await shareProposal(serverId, key);
     if (result.ok && !result.shareUrl) return { status: "failed", error: "The proposal was not shared." };
     return fromResult(result, result);
   },
-  async accept(serverId, option) {
+  async accept(serverId, option, key) {
     if (!navigator.onLine) return { status: "offline" };
-    const result = await acceptProposal(serverId, option);
+    const result = await acceptProposal(serverId, option, key);
     return fromResult(result, result);
   },
-  async lost(serverId, reason, note) {
+  async lost(serverId, reason, note, key) {
     if (!navigator.onLine) return { status: "offline" };
-    const result = await markProposalLost(serverId, reason, note);
+    const result = await markProposalLost(serverId, reason, note, key);
     return fromResult(result, result);
   }
 };
@@ -108,8 +108,9 @@ export function useOfflineQueue(onDone: (event: SyncEvent) => void) {
     }
   }, [runOnce]);
 
-  const enqueue = useCallback(async (op: Op) => {
-    await addOp(await offlineStore(), op);
+  /** `key`: reuse the Idempotency-Key base of an online attempt that did not finish (else a new one). */
+  const enqueue = useCallback(async (op: Op, key?: string) => {
+    await addOp(await offlineStore(), op, Date.now, key ? () => key : undefined);
     await refresh();
   }, [refresh]);
 

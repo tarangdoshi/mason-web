@@ -12,8 +12,29 @@ export type OfflineBundle = {
   content: ProposalContent | null;
   priceList: PriceList | null;
   pricing: PricingConfig | null;
+  /** fresh: the list is in this bundle; unchanged: the tablet's copy (sent ETag) is current; unavailable: the API
+      had none to give. Absent on bundles from before the price-list endpoint. */
+  priceListStatus?: "fresh" | "unchanged" | "unavailable";
+  priceListEtag?: string | null;
   fetchedAt: string;
 };
+
+/** The last good price list on this tablet (IndexedDB), with the ETag it came with. */
+export type CachedPriceList = { etag: string | null; priceList: PriceList; pricing: PricingConfig; staffId: string };
+
+/** The bundle to price with, plus what to keep on the tablet: a fresh list replaces the cached one; otherwise
+    (304 "unchanged", or the API had none) the cached list fills in, so pricing keeps working offline. A cached
+    list from another staff member is never used. */
+export function withCachedPriceList(bundle: OfflineBundle, cached: CachedPriceList | null | undefined): { bundle: OfflineBundle; save: CachedPriceList | null } {
+  if (bundle.priceList && bundle.pricing) {
+    return { bundle, save: { etag: bundle.priceListEtag ?? null, priceList: bundle.priceList, pricing: bundle.pricing, staffId: bundle.staff.id } };
+  }
+  const mine = cached && cached.staffId === bundle.staff.id ? cached : null;
+  if (!mine) return { bundle, save: null };
+  return { bundle: { ...bundle, priceList: mine.priceList, pricing: mine.pricing }, save: null };
+}
+
+export const PRICE_LIST_KEY = "price-list";
 
 export const OFFLINE_BUNDLE_PATH = "/crm/proposals/offline-bundle";
 

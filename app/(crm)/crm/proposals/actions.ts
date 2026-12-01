@@ -6,6 +6,7 @@ import { proposalsEnabled } from "../../../../lib/proposals/flag";
 import { draftBody, draftProblem, overridePayload, type BuilderDraft, type OverrideInput } from "../../../../lib/proposals/builder";
 import { loadProposalContent } from "../../../../lib/proposals/content";
 import { lostProblem } from "../../../../lib/proposals/lost";
+import { ASK_ADMIN, codedMessage, idempotencyHeaders, isRetryable } from "../../../../lib/proposals/api-errors";
 import { buildProposalDoc, viewFromStaffProposal, type ProposalDoc, type StaffProposal } from "../../../../lib/proposals/document";
 
 /* Server actions for the staff Proposal Builder. They return results instead of redirecting,
@@ -24,7 +25,9 @@ type ProposalRecord = {
 
 export type PriceResult =
   | { ok: true; id: string; essentialPaise: number | null; addonPaise: number | null; priceListVersion: string | null; dateSaved: boolean }
-  | { ok: false; id: string | null; error: string; retryable?: boolean };
+  /** `createRefused`: the API itself refused the create (its key is released), so the next create may use a new
+      key. Never set when nothing was sent (session ended, flag off) or the outcome is unknown. */
+  | { ok: false; id: string | null; error: string; retryable?: boolean; createRefused?: boolean };
 
 export type OverrideResult =
   | { ok: true; essentialPaise: number | null; addonPaise: number | null; reason: string }
@@ -40,15 +43,13 @@ async function session() {
   return { user, token } as const;
 }
 
-/** A passing problem (server error, price list briefly unavailable): queued work waits and tries again. */
-function retryable(error: unknown): boolean {
-  // fetch() itself failed (the API could not be reached): a TypeError, often with a network `cause`. Anything
-  // else that is not an ApiError is a bug and is reported, not retried forever.
-  if (error instanceof TypeError) return true;
-  return error instanceof ApiError && (error.status >= 500 || error.status === 429);
-}
+/** A passing problem (server error, price list briefly unavailable, the same Idempotency-Key still running):
+    queued work waits and tries again with the same key. */
+const retryable = isRetryable;
 
 function message(error: unknown): string {
+  const coded = codedMessage(error);
+  if (coded) return coded;
   if (error instanceof ApiError) {
     // The API's own 404 (e.g. "Proposal not found.") is shown as-is; a bare 404 means the routes are off.
     if (error.status === 404) return error.message && error.message !== "Request failed." && error.message !== "Not Found" ? error.message : "The proposal service is not available yet.";
@@ -58,8 +59,10 @@ function message(error: unknown): string {
   return "The proposal could not be priced. Try again.";
 }
 
-/** Creates the draft on first call, otherwise updates it, then prices it with the current price list. */
-export async function saveAndPriceProposal(id: string | null, draft: BuilderDraft): Promise<PriceResult> {
+/** Creates the draft on first call, otherwise updates it, then prices it with the current price list.
+    `key`: the item's Idempotency-Key base (the queue's per-item key, or one per user action online), so a retry
+    after a lost response replays the create instead of making a second proposal. */
+export async function saveAndPriceProposal(id: string | null, draft: BuilderDraft, key?: string | null, create?: { key: string; draft: BuilderDraft } | null): Promise<PriceResult> {
   const auth = await session();
   if ("error" in auth) return { ok: false, id, error: auth.error ?? "Unavailable." };
   const problem = draftProblem(draft);
@@ -67,15 +70,25 @@ export async function saveAndPriceProposal(id: string | null, draft: BuilderDraf
   if (id !== null && !UUID.test(id)) return { ok: false, id: null, error: "Unknown proposal." };
 
   const body = draftBody(draft);
+  // A create already attempted for this proposal (queued work) is resent exactly, so the API replays it.
+  const first = create && !draftProblem(create.draft) ? create : null;
   let proposalId = id;
+  let creating = false;
   try {
     if (proposalId === null) {
+      creating = true;
+      const createDraft = first?.draft ?? draft;
       const created = await apiFetch<{ data: ProposalRecord }>("/api/v1/internal/proposals", {
-        method: "POST", token: auth.token, body: { zohoLeadId: draft.zohoLeadId.trim(), ...body }
+        method: "POST", token: auth.token, body: { zohoLeadId: createDraft.zohoLeadId.trim(), ...draftBody(createDraft) },
+        headers: idempotencyHeaders(first?.key ?? key, "create")
       });
       proposalId = created.data.id;
+      creating = false;
+      if (first && JSON.stringify(draftBody(first.draft)) !== JSON.stringify(body)) {
+        await apiFetch(`/api/v1/internal/proposals/${proposalId}`, { method: "PATCH", token: auth.token, body, headers: idempotencyHeaders(key, "save") });
+      }
     } else {
-      await apiFetch(`/api/v1/internal/proposals/${proposalId}`, { method: "PATCH", token: auth.token, body });
+      await apiFetch(`/api/v1/internal/proposals/${proposalId}`, { method: "PATCH", token: auth.token, body, headers: idempotencyHeaders(key, "save") });
     }
     const priced = await apiFetch<{ data: { proposal: ProposalRecord } }>(`/api/v1/internal/proposals/${proposalId}/price`, {
       method: "POST", token: auth.token
@@ -86,7 +99,11 @@ export async function saveAndPriceProposal(id: string | null, draft: BuilderDraf
       priceListVersion: proposal.priceListVersion, dateSaved: proposal.proposalDate !== undefined && proposal.proposalDate === body.proposalDate
     };
   } catch (error) {
-    return { ok: false, id: proposalId, error: message(error), retryable: retryable(error) };
+    // Only a refusal of the create itself: auth (401/403), routes off (404) and a reused key (a create with this key
+    // already exists) prove nothing about an earlier create, so its attempt is kept and replayed.
+    const createRefused = creating && error instanceof ApiError && !retryable(error)
+      && ![401, 403, 404].includes(error.status) && error.code !== "IDEMPOTENCY_KEY_REUSED";
+    return { ok: false, id: proposalId, error: message(error), retryable: retryable(error), ...(createRefused ? { createRefused: true } : {}) };
   }
 }
 
@@ -154,12 +171,12 @@ export async function loadProposalDocument(id: string): Promise<DocumentResult> 
 
 /** Shares the proposal (DRAFT → SHARED; the API records the SHARED event and locks the draft), then returns
     the document and share token for the PDF and link. Repeating it on a shared proposal is harmless. */
-export async function shareProposal(id: string): Promise<DocumentResult> {
+export async function shareProposal(id: string, key?: string | null): Promise<DocumentResult> {
   const auth = await session();
   if ("error" in auth) return { ok: false, error: auth.error ?? "Unavailable." };
   if (!UUID.test(id)) return { ok: false, error: "Price the proposal first." };
   try {
-    const shared = await apiFetch<{ data?: { zohoNote?: string } }>(`/api/v1/internal/proposals/${id}/share`, { method: "POST", token: auth.token });
+    const shared = await apiFetch<{ data?: { zohoNote?: string } }>(`/api/v1/internal/proposals/${id}/share`, { method: "POST", token: auth.token, headers: idempotencyHeaders(key, "share") });
     const note = shared?.data?.zohoNote;
     const result = await proposalDocument(auth.token, id);
     if (result.ok && !result.shareToken) return { ok: false, error: "The proposal was not shared. Try again." };
@@ -169,26 +186,25 @@ export async function shareProposal(id: string): Promise<DocumentResult> {
   }
 }
 
-const ACCEPT_ADMIN_ONLY = "Only an admin can record the acceptance. Ask an admin to confirm it on this screen.";
-
 export type AcceptResult =
   | { ok: true; commercialCaseId: string; option: "essential" | "essential_addon" }
   | { ok: false; error: string; retryable?: boolean };
 
 /** "Customer accepts": records the chosen option (mason-api Accept opens or finds the payments case and its
-    revision). An overridden price may only be accepted by an admin. The proposal must be shared first. */
-export async function acceptProposal(id: string, option: "essential" | "essential_addon"): Promise<AcceptResult> {
+    revision). An admin always may; an agent only on a lead assigned to them at the computed price (the API
+    decides; an overridden price is refused here first). The proposal must be shared first. */
+export async function acceptProposal(id: string, option: "essential" | "essential_addon", key?: string | null): Promise<AcceptResult> {
   const auth = await session();
   if ("error" in auth) return { ok: false, error: auth.error ?? "Unavailable." };
   if (!UUID.test(id)) return { ok: false, error: "Save the proposal first." };
   if (option !== "essential" && option !== "essential_addon") return { ok: false, error: "Choose an option." };
-  // mason-api accepts from admins only (docs/proposals-web.md gap 9); refuse here before anything is sent.
-  if (auth.user.role !== "ADMIN") return { ok: false, error: ACCEPT_ADMIN_ONLY };
   try {
-    const current = await apiFetch<{ data: { override: ProposalRecord["override"] } }>(`/api/v1/internal/proposals/${id}`, { token: auth.token });
-    if (current.data.override && auth.user.role !== "ADMIN") return { ok: false, error: "The price was overridden, so an admin must record the acceptance." };
+    if (auth.user.role !== "ADMIN") {
+      const current = await apiFetch<{ data: { override: ProposalRecord["override"] } }>(`/api/v1/internal/proposals/${id}`, { token: auth.token });
+      if (current.data.override) return { ok: false, error: ASK_ADMIN };
+    }
     const response = await apiFetch<{ data: { commercialCaseId: string } }>(`/api/v1/internal/proposals/${id}/accept`, {
-      method: "POST", token: auth.token, body: { option }
+      method: "POST", token: auth.token, body: { option }, headers: idempotencyHeaders(key, "accept")
     });
     return { ok: true, commercialCaseId: response.data.commercialCaseId, option };
   } catch (error) {
@@ -198,20 +214,19 @@ export async function acceptProposal(id: string, option: "essential" | "essentia
 
 export type LostResult = { ok: true } | { ok: false; error: string; retryable?: boolean };
 
-/** Marks the proposal lost with a reason (proposed mason-api endpoint, docs/proposals-web.md). */
-export async function markProposalLost(id: string, reason: string, note: string): Promise<LostResult> {
+/** Marks the proposal lost with a reason (mason-api `POST /:id/lost`; repeating the same reason is harmless). */
+export async function markProposalLost(id: string, reason: string, note: string, key?: string | null): Promise<LostResult> {
   const auth = await session();
   if ("error" in auth) return { ok: false, error: auth.error ?? "Unavailable." };
   if (!UUID.test(id)) return { ok: false, error: "Save the proposal first." };
   const problem = lostProblem(reason, note);
   if (problem) return { ok: false, error: problem };
   try {
-    await apiFetch(`/api/v1/internal/proposals/${id}/lost`, { method: "POST", token: auth.token, body: { reason, note: note.trim() || null } });
+    await apiFetch(`/api/v1/internal/proposals/${id}/lost`, {
+      method: "POST", token: auth.token, body: { reason, note: note.trim() || null }, headers: idempotencyHeaders(key, "lost")
+    });
     return { ok: true };
   } catch (error) {
-    if (error instanceof ApiError && error.status === 404 && /not found|request failed/i.test(error.message) && !/proposal/i.test(error.message)) {
-      return { ok: false, error: "Marking a proposal lost is not available on the server yet." };
-    }
     return { ok: false, error: error instanceof ApiError ? message(error) : "The proposal could not be marked lost.", retryable: retryable(error) };
   }
 }

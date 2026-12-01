@@ -4,7 +4,7 @@ import { expect, test, type Page } from "@playwright/test";
    "Customer accepts" and "Lost". Synthetic data only. */
 const API = "http://127.0.0.1:4410";
 
-type LogEntry = { method: string; path: string; role?: string; body?: Record<string, unknown> };
+type LogEntry = { method: string; path: string; role?: string; body?: Record<string, unknown>; idempotencyKey?: string | null; ifNoneMatch?: string | null; status?: number; replayed?: boolean; lost?: boolean; inProgress?: boolean };
 async function log(page: Page): Promise<LogEntry[]> {
   return (await (await page.request.get(`${API}/__log`)).json()).data;
 }
@@ -195,19 +195,49 @@ test("accept online (admin): confirm, share + accept, then the payments case ope
   expect((await writes(page)).at(-1)?.body).toEqual({ option: "essential" });
 });
 
-test("accept: an agent is told to ask an admin, and nothing is shared (mason-api accepts from admins only)", async ({ page }) => {
-  await signIn(page, "agent");
+/** A priced draft on the online builder, with the family shown (so Accept is offered). */
+async function pricedAndShown(page: Page, lead: string) {
   await page.goto("/crm/proposals/new");
   await page.getByLabel("Customer display name").fill("Mr Example");
-  await page.getByLabel("Zoho Lead ID").fill("1234567894");
+  await page.getByLabel("Zoho Lead ID").fill(lead);
   await page.getByRole("button", { name: "Save draft and price" }).click();
   await expect(page.getByTestId("total-essential")).toContainText("₹24,999");
   await page.getByTestId("show-family").click();
   await page.getByTestId("family-close").click();
-  await expect(page.getByTestId("accept-blocked")).toHaveText("Only an admin can record the acceptance. Ask an admin to confirm it on this screen.");
-  await expect(page.getByTestId("accept-essential")).toBeDisabled();
-  await page.waitForTimeout(1_000);
-  expect((await summary(page)).filter((line) => /\/(share|accept)$/.test(line))).toEqual([]);
+}
+
+test("accept: an agent on their own lead at the computed price accepts (gap 9), each write with its own key", async ({ page }) => {
+  await signIn(page, "agent");
+  await pricedAndShown(page, "1234567894");
+  await expect(page.getByTestId("accept-blocked")).toHaveCount(0);
+  await page.getByTestId("accept-essential").click();
+  await page.getByTestId("accept-confirm-yes").click();
+  await page.waitForURL(/\/crm\/payments\/[0-9a-f-]{36}$/);
+  const last = (await writes(page)).slice(-2);
+  expect(last.map((entry) => entry.path.replace(/[0-9a-f-]{36}/, ":id"))).toEqual(["/api/v1/internal/proposals/:id/share", "/api/v1/internal/proposals/:id/accept"]);
+  expect(last[0].idempotencyKey).toMatch(/^w-[0-9a-f-]{36}\.v0:share$/);
+  expect(last[1].idempotencyKey).toMatch(/^w-[0-9a-f-]{36}\.v0:accept$/);
+  const create = (await writes(page)).find((entry) => entry.method === "POST" && entry.path === "/api/v1/internal/proposals");
+  expect(create?.idempotencyKey).toMatch(/^w-[0-9a-f-]{36}\.v0:create$/);
+});
+
+test("accept: an agent not assigned to the lead is told to ask Tarang or Pranay", async ({ page }) => {
+  await mock(page, "/__agent-unassigned");
+  await signIn(page, "agent");
+  await pricedAndShown(page, "1234567898");
+  await page.getByTestId("accept-essential").click();
+  await page.getByTestId("accept-confirm-yes").click();
+  await expect(page.getByTestId("accept-error")).toHaveText("Ask Tarang or Pranay to approve.");
+  await expect(page).toHaveURL(/\/crm\/proposals\/new/);
+});
+
+test("accept: the collection guard asks for an admin", async ({ page }) => {
+  await mock(page, "/__collection-guard");
+  await signIn(page, "admin");
+  await pricedAndShown(page, "1234567899");
+  await page.getByTestId("accept-essential").click();
+  await page.getByTestId("accept-confirm-yes").click();
+  await expect(page.getByTestId("accept-error")).toHaveText("An earlier proposal has a payment; ask an admin.");
 });
 
 test("lost: reason picklist, note required for Other, confirmation, then closed", async ({ page }) => {
@@ -232,20 +262,85 @@ test("lost: reason picklist, note required for Other, confirmation, then closed"
   await expect(page.locator('section[aria-labelledby="proposal-customer"]')).toHaveAttribute("inert", "");
 });
 
-test("lost: until mason-api has the endpoint, staff see it is not available (nothing is lost silently)", async ({ page }) => {
-  await mock(page, "/__no-lost");
+test("price list: the tablet sends its ETag, a 304 keeps its copy, and offline pricing still works from it", async ({ page, context }) => {
+  test.setTimeout(120_000);
+  await signIn(page, "agent");
+  await openControlled(page);
+  // The tablet keeps the list with its ETag (IndexedDB)…
+  const etag = await page.evaluate(() => new Promise<string | null>((resolve) => {
+    const tick = () => {
+      const open = indexedDB.open("mason-proposals-offline");
+      open.onsuccess = () => {
+        const get = open.result.transaction("kv").objectStore("kv").get("price-list");
+        get.onsuccess = () => { open.result.close(); if (get.result?.etag) resolve(get.result.etag); else setTimeout(tick, 200); };
+        get.onerror = () => setTimeout(tick, 200);
+      };
+      open.onerror = () => setTimeout(tick, 200);
+    };
+    tick();
+  }));
+  expect(etag).toMatch(/^"pl-[0-9a-f]{24}"$/);
+  const reads = async () => (await log(page)).filter((entry) => entry.path === "/api/v1/internal/proposals/price-list");
+  expect((await reads())[0]).toMatchObject({ ifNoneMatch: null, status: 200 }); // the first read has nothing to send
+  // …and sends it next time: mason-api answers 304 and nothing is downloaded again.
+  await page.reload();
+  await expect.poll(async () => (await reads()).at(-1)?.status).toBe(304);
+  expect((await reads()).at(-1)?.ifNoneMatch).toBe(etag);
+  // The service worker's bundle copy is now the 304 one (no list): wait for it, so offline uses it.
+  await expect.poll(() => page.evaluate(async () => {
+    const cached = await caches.match("/crm/proposals/offline-bundle");
+    return cached ? (await cached.json()).priceListStatus : null;
+  })).toBe("unchanged");
+  // The service worker now holds the 304 bundle (no list in it): offline prices come from the tablet's copy.
+  await context.setOffline(true);
+  await page.reload();
+  await page.getByLabel("Customer display name").fill("Mx Example");
+  await page.getByLabel("Zoho Lead ID").fill("1234567801");
+  await page.getByRole("button", { name: "Save draft and price" }).click();
+  await expect(page.getByTestId("total-essential")).toContainText("₹24,999");
+  await expect(page.locator('[data-status="offline"]')).toContainText("No signal: priced on this tablet");
+});
+
+test("idempotency: a create whose answer was lost is replayed with the same key, never created twice", async ({ page }) => {
+  await mock(page, "/__lose-next", { route: "create" });
   await signIn(page, "agent");
   await page.goto("/crm/proposals/new");
   await page.getByLabel("Customer display name").fill("Ms Example");
-  await page.getByLabel("Zoho Lead ID").fill("1234567896");
+  await page.getByLabel("Zoho Lead ID").fill("1234567802");
+  const save = page.getByRole("button", { name: "Save draft and price" });
+  await save.click();
+  // The connection dropped after the server created it: no id came back, so staff simply try again.
+  await expect(page.locator('[data-status="error"]')).toBeVisible();
+  await save.click();
+  await expect(page.getByTestId("total-essential")).toContainText("₹24,999");
+  const creates = (await writes(page)).filter((entry) => entry.method === "POST" && entry.path === "/api/v1/internal/proposals");
+  expect(creates).toHaveLength(2);
+  expect(creates[0].lost).toBe(true);
+  expect(creates[1].replayed).toBe(true);
+  expect(creates[1].idempotencyKey).toBe(creates[0].idempotencyKey);
+});
+
+test("idempotency: 409 IDEMPOTENCY_IN_PROGRESS keeps a queued share waiting, then it goes with the same key", async ({ page, context }) => {
+  test.setTimeout(150_000);
+  await signIn(page, "admin");
+  await openControlled(page);
+  await page.getByLabel("Customer display name").fill("Mr Example");
+  await page.getByLabel("Zoho Lead ID").fill("1234567803");
   await page.getByRole("button", { name: "Save draft and price" }).click();
   await expect(page.getByTestId("total-essential")).toContainText("₹24,999");
-  await page.getByTestId("lost-start").click();
-  await page.getByTestId("lost-reason").selectOption("price");
-  await page.getByTestId("lost-submit").click();
-  await page.getByTestId("lost-submit").click();
-  await expect(page.getByTestId("lost-error")).toHaveText("Marking a proposal lost is not available on the server yet.");
-  await expect(page.getByTestId("lost-done")).toHaveCount(0);
+  await context.setOffline(true);
+  await page.getByTestId("share-start").click();
+  await page.getByTestId("share-confirm-yes").click();
+  await expect(page.getByTestId("sync-badge")).toHaveText("Waiting for signal: 1 item");
+  await mock(page, "/__in-progress-next", { route: "share" });
+  await context.setOffline(false);
+  await expect.poll(async () => (await writes(page)).filter((entry) => entry.path.endsWith("/share")).length, { timeout: 30_000 }).toBeGreaterThanOrEqual(1);
+  await expect(page.getByTestId("sync-badge")).toHaveCount(0, { timeout: 60_000 });
+  await expect(page.getByTestId("share-error")).toHaveCount(0);
+  const shares = (await writes(page)).filter((entry) => entry.path.endsWith("/share"));
+  expect(shares.length).toBe(2);
+  expect(shares[0].inProgress).toBe(true);
+  expect(shares[1].idempotencyKey).toBe(shares[0].idempotencyKey);
 });
 
 test("logout clears the offline data: queue, open proposal and every proposals cache", async ({ page, context }) => {

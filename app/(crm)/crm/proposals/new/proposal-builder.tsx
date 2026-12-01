@@ -23,9 +23,11 @@ import {
   type ItemTier
 } from "../../../../../lib/proposals/builder";
 import type { ProposalDoc } from "../../../../../lib/proposals/document";
-import { localDocument, OFFLINE_BUNDLE_PATH, isOfflineBundle, priceLocally, type OfflineBundle } from "../../../../../lib/proposals/offline/bundle";
+import { localDocument, OFFLINE_BUNDLE_PATH, isOfflineBundle, priceLocally, PRICE_LIST_KEY, withCachedPriceList, type CachedPriceList, type OfflineBundle } from "../../../../../lib/proposals/offline/bundle";
+import { PRICE_LIST_ETAG_HEADER } from "../../../../../lib/proposals/price-list";
 import { clearOfflineData, kv, offlineStore } from "../../../../../lib/proposals/offline/idb";
-import { isLocalRef, newLocalRef, type AcceptOption, type SyncEvent } from "../../../../../lib/proposals/offline/queue";
+import { isLocalRef, newLocalRef, type AcceptOption, type CreateAttempt, type SyncEvent } from "../../../../../lib/proposals/offline/queue";
+import { ASK_ADMIN, newItemKey, onlineItemKey } from "../../../../../lib/proposals/api-errors";
 import type { PricingResult } from "../../../../../lib/proposals/pricing";
 import type { LostReason } from "../../../../../lib/proposals/lost";
 import { acceptProposal, markProposalLost, overrideProposal, saveAndPriceProposal, shareProposal, type PriceResult, type DocumentResult, type AcceptResult, type ZohoNote } from "../actions";
@@ -56,7 +58,6 @@ type Lost = { reason: LostReason; note: string; pending: boolean };
 type OpenProposal = { ref: string; draft: BuilderDraft; local: PricingResult | null; shared: boolean; accepted: Accepted | null; lost: Lost | null; owner: string };
 const OPEN_KEY = "open-proposal";
 /** mason-api accepts from admins only (the CTO's rule is "admin only if overridden": docs/proposals-web.md gap 9). */
-const ACCEPT_ADMIN_ONLY = "Only an admin can record the acceptance. Ask an admin to confirm it on this screen.";
 const OWNER_KEY = "owner";
 
 export default function ProposalBuilder({ isAdmin, initialZohoLeadId, today, staffId }: { isAdmin: boolean; initialZohoLeadId: string; today: string; staffId: string }) {
@@ -89,6 +90,11 @@ export default function ProposalBuilder({ isAdmin, initialZohoLeadId, today, sta
 
   // One pricing request at a time; edits made meanwhile are priced as soon as it returns.
   const inFlight = useRef(false);
+  /** An online create whose outcome is unknown (no answer, or a passing server error): resent with the same
+      Idempotency-Key and draft, online or from the queue, until the server id comes back. */
+  const pendingCreate = useRef<CreateAttempt | null>(null);
+  /** The Zoho Lead ID of a create whose outcome is unknown: the field stays fixed, since the replay uses it. */
+  const [pendingLead, setPendingLead] = useState<string | null>(null);
   const latestDraft = useRef(draft);
   const lastPricedKey = useRef<string | null>(null);
   // The draft state whose pricing failed. It is never retried automatically: staff tap retry, or edit again.
@@ -198,10 +204,17 @@ export default function ProposalBuilder({ isAdmin, initialZohoLeadId, today, sta
   useEffect(() => {
     if (!online) return;
     let cancelled = false;
-    fetch(OFFLINE_BUNDLE_PATH, { credentials: "same-origin", cache: "no-store" })
-      .then((response) => (response.ok ? response.json() : null))
-      .then((value) => {
-        if (cancelled || !isOfflineBundle(value) || value.staff.id !== staffId) return;
+    (async () => {
+      // Send the ETag of the price list this tablet holds: an unchanged list is not downloaded again (304).
+      const cached = await kv.get<CachedPriceList>(PRICE_LIST_KEY).catch(() => undefined);
+      const etag = cached?.staffId === staffId ? cached.etag : null;
+      const response = await fetch(OFFLINE_BUNDLE_PATH, { credentials: "same-origin", cache: "no-store", headers: etag ? { [PRICE_LIST_ETAG_HEADER]: etag } : {} });
+      return { value: response.ok ? await response.json() : null, cached };
+    })()
+      .then(({ value: raw, cached }) => {
+        if (cancelled || !isOfflineBundle(raw) || raw.staff.id !== staffId) return;
+        const { bundle: value, save } = withCachedPriceList(raw, cached);
+        if (save) void kv.set(PRICE_LIST_KEY, save).catch(() => undefined);
         setBundle(value);
         // Photos into the service worker's cache now, so Show family and the PDF have them with no signal.
         void import("../../../../../lib/proposals/pdf").then(({ precachePhotos }) =>
@@ -215,9 +228,11 @@ export default function ProposalBuilder({ isAdmin, initialZohoLeadId, today, sta
   // Offline with no bundle yet in memory (the page was opened offline): the service worker's copy.
   useEffect(() => {
     if (online || bundle) return;
-    fetch(OFFLINE_BUNDLE_PATH, { credentials: "same-origin" })
-      .then((response) => (response.ok ? response.json() : null))
-      .then((value) => (isOfflineBundle(value) && value.staff.id === staffId ? setBundle(value) : undefined))
+    Promise.all([
+      fetch(OFFLINE_BUNDLE_PATH, { credentials: "same-origin" }).then((response) => (response.ok ? response.json() : null)).catch(() => null),
+      kv.get<CachedPriceList>(PRICE_LIST_KEY).catch(() => undefined)
+    ])
+      .then(([value, cached]) => (isOfflineBundle(value) && value.staff.id === staffId ? setBundle(withCachedPriceList(value, cached).bundle) : undefined))
       .catch(() => undefined);
   }, [online, bundle, staffId]);
 
@@ -238,6 +253,11 @@ export default function ProposalBuilder({ isAdmin, initialZohoLeadId, today, sta
     const proposalRef = refRef.current ?? idRef.current ?? newLocalRef();
     refRef.current = proposalRef;
     setRef(proposalRef);
+    if (pendingCreate.current && idRef.current === null && isLocalRef(proposalRef)) {
+      const store = await offlineStore();
+      if (!(await store.createAttempt(proposalRef))) await store.setCreateAttempt(proposalRef, pendingCreate.current);
+      pendingCreate.current = null;
+    }
     if (!priced.ok) {
       // The draft is still kept and synced; only the totals are unknown until the server prices it.
       await enqueue({ kind: "save", ref: proposalRef, draft: snapshot, expected: null });
@@ -275,8 +295,10 @@ export default function ProposalBuilder({ isAdmin, initialZohoLeadId, today, sta
     inFlight.current = true;
     setStatus({ kind: "pricing" });
     let result: PriceResult;
+    const actionKey = newItemKey();
+    if (idRef.current === null) pendingCreate.current ??= { key: onlineItemKey(actionKey), draft: snapshot };
     try {
-      result = await saveAndPriceProposal(idRef.current, snapshot);
+      result = await saveAndPriceProposal(idRef.current, snapshot, onlineItemKey(actionKey), idRef.current === null ? pendingCreate.current : null);
     } catch {
       // No connection (the request never reached the server): price on the tablet and queue the save.
       setOnline(false);
@@ -285,6 +307,10 @@ export default function ProposalBuilder({ isAdmin, initialZohoLeadId, today, sta
       return;
     }
     inFlight.current = false;
+    // The create is settled once the server answered with an id, or refused the create itself (a refusal releases
+    // the key). A failure before anything was sent (session ended) keeps it, so the next tap replays it.
+    if (result.id || (!result.ok && result.createRefused)) pendingCreate.current = null;
+    setPendingLead(pendingCreate.current?.draft.zohoLeadId ?? null);
     if (result.id) {
       idRef.current = result.id;
       refRef.current ??= result.id;
@@ -362,10 +388,11 @@ export default function ProposalBuilder({ isAdmin, initialZohoLeadId, today, sta
     }
   }, [queue]);
 
-  const queueShare = useCallback(async () => {
+  /** `key`: the item key of an online share that did not finish, so its queued retries send the same header. */
+  const queueShare = useCallback(async (key?: string) => {
     const proposalRef = refRef.current ?? idRef.current;
     if (!proposalRef) throw new Error("Save the proposal first.");
-    await enqueue({ kind: "share", ref: proposalRef });
+    await enqueue({ kind: "share", ref: proposalRef }, key);
     void sync();
   }, [enqueue, sync]);
 
@@ -374,30 +401,44 @@ export default function ProposalBuilder({ isAdmin, initialZohoLeadId, today, sta
   const accept = useCallback(async (option: AcceptOption): Promise<string | null> => {
     const proposalRef = refRef.current ?? idRef.current;
     if (!proposalRef) return "Save the proposal first.";
-    // mason-api accepts from admins only: refuse before sharing anything.
-    if (!isAdmin) return ACCEPT_ADMIN_ONLY;
+    // An agent may accept at the computed price on their own lead (the API checks the assignment); an overridden
+    // price needs an admin: refuse before sharing anything.
+    if (!isAdmin && override) return ASK_ADMIN;
     setDeciding(true);
     try {
+      let sharedNow = shared;
+      let shareKey: string | undefined;
+      let acceptKey: string | undefined;
       if (!queueModeRef.current && idRef.current) {
         try {
-          if (!shared) {
-            const sharedResult = await shareProposal(idRef.current);
-            if (!sharedResult.ok) return sharedResult.error;
-            setShared(true);
-            setShareUrl(sharedResult.shareUrl);
-            setZohoNote(sharedResult.zohoNote ?? null);
+          if (!sharedNow) {
+            shareKey = newItemKey();
+            const sharedResult = await shareProposal(idRef.current, onlineItemKey(shareKey));
+            if (!sharedResult.ok && !sharedResult.retryable) return sharedResult.error;
+            if (sharedResult.ok) {
+              sharedNow = true;
+              setShared(true);
+              setShareUrl(sharedResult.shareUrl);
+              setZohoNote(sharedResult.zohoNote ?? null);
+            }
           }
-          const result = await acceptProposal(idRef.current, option);
-          if (!result.ok) return result.error;
-          setAccepted({ option, commercialCaseId: result.commercialCaseId });
-          router.push(`/crm/payments/${encodeURIComponent(result.commercialCaseId)}`);
-          return null;
+          if (sharedNow) {
+            acceptKey = newItemKey();
+            const result = await acceptProposal(idRef.current, option, onlineItemKey(acceptKey));
+            if (result.ok) {
+              setAccepted({ option, commercialCaseId: result.commercialCaseId });
+              router.push(`/crm/payments/${encodeURIComponent(result.commercialCaseId)}`);
+              return null;
+            }
+            // A passing problem (or the same request still running on the server): queue it with the same key.
+            if (!result.retryable) return result.error;
+          }
         } catch {
           setOnline(false); // fall through to the queue
         }
       }
-      if (!shared) await enqueue({ kind: "share", ref: proposalRef });
-      await enqueue({ kind: "accept", ref: proposalRef, option });
+      if (!sharedNow) await enqueue({ kind: "share", ref: proposalRef }, shareKey);
+      await enqueue({ kind: "accept", ref: proposalRef, option }, acceptKey);
       setShared(true);
       setAccepted({ option, commercialCaseId: null });
       void sync();
@@ -405,24 +446,28 @@ export default function ProposalBuilder({ isAdmin, initialZohoLeadId, today, sta
     } finally {
       setDeciding(false);
     }
-  }, [enqueue, sync, router, shared, isAdmin]);
+  }, [enqueue, sync, router, shared, isAdmin, override]);
 
   const markLost = useCallback(async (reason: LostReason, note: string): Promise<string | null> => {
     const proposalRef = refRef.current ?? idRef.current;
     if (!proposalRef) return "Save the proposal first.";
     setDeciding(true);
     try {
+      let lostKey: string | undefined;
       if (!queueModeRef.current && idRef.current) {
         try {
-          const result = await markProposalLost(idRef.current, reason, note);
-          if (!result.ok) return result.error;
-          setLost({ reason, note, pending: false });
-          return null;
+          lostKey = newItemKey();
+          const result = await markProposalLost(idRef.current, reason, note, onlineItemKey(lostKey));
+          if (result.ok) {
+            setLost({ reason, note, pending: false });
+            return null;
+          }
+          if (!result.retryable) return result.error;
         } catch {
           setOnline(false);
         }
       }
-      await enqueue({ kind: "lost", ref: proposalRef, reason, note });
+      await enqueue({ kind: "lost", ref: proposalRef, reason, note }, lostKey);
       setLost({ reason, note, pending: true });
       void sync();
       return null;
@@ -466,10 +511,10 @@ export default function ProposalBuilder({ isAdmin, initialZohoLeadId, today, sta
               inputMode="numeric"
               pattern="[0-9]{5,30}"
               autoComplete="off"
-              readOnly={ref !== null}
+              readOnly={ref !== null || pendingLead !== null}
               onChange={(event) => update({ zohoLeadId: event.target.value.replace(/\D/g, "") })}
             />
-            <small>{ref ? "Fixed once the draft is saved." : "Contact details stay in Zoho."}</small>
+            <small data-testid="lead-hint">{ref ? "Fixed once the draft is saved." : pendingLead ? "Fixed: a save for this lead may have reached the server. Tap Save again." : "Contact details stay in Zoho."}</small>
           </label>
           <label className={styles.field}>
             <span>Proposal date</span>
@@ -625,7 +670,7 @@ export default function ProposalBuilder({ isAdmin, initialZohoLeadId, today, sta
               essentialPaise={essentialShown}
               addonPaise={addonShown}
               shared={shared}
-              blockedReason={!isAdmin ? ACCEPT_ADMIN_ONLY : null}
+              blockedReason={!isAdmin && override ? ASK_ADMIN : null}
               busy={deciding || sharing}
               onAccept={accept}
             />

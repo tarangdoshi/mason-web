@@ -37,6 +37,7 @@ const chromium = (device: (typeof devices)[string]) => ({ ...device, browserName
 
 export default defineConfig({
   testDir: ".",
+  testIgnore: /real-api\.spec\.ts$/, // needs a real local mason-api: real-api.config.ts
   outputDir: "../../test-results/proposals",
   snapshotPathTemplate: "{testDir}/__screenshots__/{arg}{ext}",
   timeout: 90_000,

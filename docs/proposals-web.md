@@ -133,9 +133,20 @@ nothing registers the service worker unless one of those pages is open.
   out-of-date page after a deploy) ask staff to reload. The badge reads "Waiting for signal: N items"
   (offline) or "Syncing: N items".
 * **Pricing with no signal** uses `lib/proposals/pricing.ts`, a copy of the api engine. The server stays the
-  authority: the queued save is re-priced by the API on sync, and staff are told if its totals differ. With no
-  price list on the tablet (always, until gap 7), no total is shown offline, but the draft is still kept and
-  synced, and the server prices it when the signal returns.
+  authority: the queued save is re-priced by the API on sync, and staff are told if its totals differ. The
+  staff price list (`GET /internal/proposals/price-list`, mason-api #56) is kept on the tablet (IndexedDB) with
+  its ETag; the offline-bundle route forwards it as `If-None-Match` (header `x-price-list-etag`), and a 304
+  ("unchanged") keeps the tablet's copy, as does a list the API cannot serve. With no list on the tablet at all,
+  no total is shown offline, but the draft is still kept and synced, and the server prices it on return.
+* **No duplicates (Idempotency-Key)**: every queued item carries its own key, sent on every retry of it
+  (`<item>.v<draft version>:<create|save|share|accept|lost>`; online actions get one per tap). The first create
+  for a proposal made offline (key and draft) is kept until its server id is known and resent exactly, so a
+  create whose answer was lost is replayed by the API, never run twice, even after further edits (the newer draft
+  follows as a PATCH). `409 IDEMPOTENCY_IN_PROGRESS` and `503 IDEMPOTENCY_OUTCOME_UNKNOWN` mean retry later: the
+  item stays queued (an online action that gets one, or loses its answer, is queued with the same key, so the
+  queued retry sends the identical header). While an online create's outcome is unknown the Zoho Lead ID stays
+  fixed (the replay uses it); a create the API refuses releases its recorded attempt. Configuration 503s
+  (`SHARE_LINKS_NOT_CONFIGURED`, `PDF_STORAGE_NOT_CONFIGURED`, `PAYMENTS_SCHEMA_NOT_READY`) are shown, not queued.
 * **Show family and the PDF** with no signal build the document on the tablet (`lib/proposals/offline/bundle.ts`,
   the same builder as the server's). A queued share makes the PDF straight away; the customer link appears once
   the share has synced.
@@ -152,22 +163,26 @@ cases (synthetic prices, including the 5 error cases) with the **api engine's ow
 `mason-api src/proposals/pricing.ts` at `f868496`; `lib/proposals-phase3.test.ts` checks the local engine
 reproduces every one. When the api engine changes: run the api's `priceProposal` over the fixture's inputs,
 write the outputs back, and make the local copy pass. The api lane is asked to add the same fixture to its tests
-(gap 7), so a change on either side fails a test.
+(done in mason-api #56: `src/proposals/fixtures/pricing-cases.json`, identical), so a change on either side fails a test.
 
 ### Customer accepts
 
 Shown after Show family (or once shared), in its own "Customer decision" panel: "Essential" / "Essential +
 Add-on" → a confirmation step with the amount → share first if needed (the API accepts SHARED only) →
 `POST /:id/accept {option}` → the payments case `/crm/payments/<commercialCaseId>` opens so staff can create
-the Razorpay links. **Admins only for now**: mason-api accepts from admins only, so agents see "Ask an admin"
-and nothing is shared on their behalf (the CTO's rule, admin-only when overridden, needs gap 9). With no
+the Razorpay links. **Who may accept** (mason-api #56): an admin always; an agent on a lead assigned to them at
+the computed price. An overridden price is refused for agents before anything is shared; the API decides the
+rest. `ADMIN_REQUIRED_OVERRIDE`, `NOT_ASSIGNED`, `CASE_NOT_ASSIGNED_TO_AGENT`, `ADMIN_REQUIRED_EARLIER_DECISION`
+(and `ADMIN_REQUIRED_LIVE_LINKS`) read "Ask Tarang or Pranay to approve."; `409 COLLECTION_ON_EARLIER_PROPOSAL`
+reads "An earlier proposal has a payment; ask an admin." (`lib/proposals/api-errors.ts`). An unassigned agent's
+Accept is refused after the share (the web cannot know the assignment), so the proposal stays shared. With no
 signal, share and accept are queued and the "Open the payments case" link appears after sync.
 
 ### Lost
 
 "Mark as lost" → reason (Price, Timing, Family decision, Not needed, Other; `lib/proposals/lost.ts`, CMO to
-refine the wording) and a note (required for Other; no phone numbers or emails) → confirmation → closed.
-Queued when offline.
+refine the wording) and a note (required for Other; no phone numbers or emails) → confirmation → closed
+(`POST /:id/lost`; the customer link stays live, showing "lost"). Queued when offline.
 
 ### Photos on old Safari
 
@@ -226,41 +241,36 @@ upload and the Zoho note; items 1 and 5 below are the web's expectations of thos
 6. **Live totals need a saved draft** (`POST /:id/price`), so every pricing round is two writes. A stateless
    `POST /internal/proposals/quote` would avoid draft churn; fine as-is.
 
-**Phase 3 requests** (the web is built against these and stays dark until they exist):
-
-7. **Price list for offline pricing**: `GET /api/v1/internal/proposals/price-list` (any staff) →
-   `{ data: { version, entries: [{ component, variant, unitPaise }], config: { manpower: { kind: "fixed",
-   amountPaise }, roundUpStepPaise } } }`: the last good list the store serves (no sheet contents beyond prices),
-   plus the pricing rule. Without it the bundle has no price list and the screen refuses to price offline
-   ("Offline pricing needs the price list") rather than guess. Please also add a test that runs `priceProposal`
-   over `lib/proposals/fixtures/pricing-cases.json` (copy it in), so both engines are held to the same cases.
-8. **Lost**: `POST /api/v1/internal/proposals/:id/lost { reason: "price" | "timing" | "family_decision" |
-   "not_needed" | "other", note: string | null }` (note required for "other", max 500), from DRAFT or SHARED,
-   ADMIN or creator; writes the `LOST` event with `meta.reason`/`meta.note`; idempotent for the same reason;
-   409 once ACCEPTED. Until it exists the web shows "not available on the server yet" and records nothing.
-9. **Accept for agents**: the CTO's rule is "ADMIN-only if the price was overridden". mason-api refuses every
-   non-admin today (403), and the web shows that refusal. Relax to ADMIN-only when `override` is set, if agreed.
-10. **Idempotent create** (also covers a create whose response is lost while online, not only offline): an offline-created draft whose create succeeded but whose response was lost (the
-    signal dropped mid-request) would be created again on retry. Accepting an `Idempotency-Key` header on
-    `POST /internal/proposals` (the web would send the queue's local id) closes that last gap.
+**Phase 3 requests 7–10: done** in mason-api #56 (935fb3e, 27 Nov) and used by the web since this change:
+staff price list with ETag/304 (7), `POST /:id/lost` (8), agent Accept at the computed price (9), and
+`Idempotency-Key` on create/save/share/accept/lost (10). The stubs (Lost "not available yet", admin-only Accept)
+are gone.
 
 `proposalDate` (previous gap) is stored by the API on main; accepting `null` (the web sends it when the field
 is cleared) is part of the api-proposals lane's task.
 
 **Phase 3 web follow-ups** (not blocking the dark merge): prune old `/_next/static` entries from the shell
 cache after deploys (it only grows today; bump `VERSION` in `public/proposals-sw.js` to reset it); a second
-open builder tab can re-create the offline database after the first tab signs out; an IndexedDB-based create
-lock across tabs is moot once gap 10 lands.
+open builder tab can re-create the offline database after the first tab signs out; a create lock across tabs is no
+longer needed (the Idempotency-Key replays a create two tabs both sent).
 
 ## Before turning the flag on
 
 Publish the `proposalTemplate` v1 and the `componentLibrary` documents in Studio (the customer page 404s until
 the template is published; the CMO still has 9 benefit lines to write), set `SANITY_API_READ_TOKEN` in Vercel
-for staff preview, and resolve gap 3 (done on the api side: signed calls; see "Go-live hardening"). For offline use: gaps 7 (price list) and 8 (Lost); 9 if agents are to
-record acceptances.
+for staff preview, and resolve gap 3 (done on the api side: signed calls; see "Go-live hardening"). Offline use needs nothing more from the api (gaps 7–10 are merged).
 
 ## Tests
 
+* **Against a real local mason-api** (`e2e/proposals/real-api.config.ts`, not in CI): the offline scenario end to
+  end with no mock or stubs: offline build → local price → Show family → queued share + agent Accept → one sync,
+  ACCEPTED with its payments case; offline Lost; ETag → 304; an unassigned agent's refusal; Idempotency-Key replay
+  and reuse (422). Needs a mason-api checkout (`REAL_API_DIR`), a local migrated and seeded database
+  (`REAL_API_DATABASE_URL`, localhost only) and the seed staff logins in `REAL_API_*_EMAIL/_PASSWORD`;
+  `e2e/proposals/real-api-setup.mjs` adds a synthetic price list and two payments cases per run.
+
+* `lib/proposals-endpoints.test.ts`: error-code copy and retry-later codes, Idempotency-Key per item/step (reused
+  on retries, a lost create replayed with its first draft), price-list ETag/304 and the tablet copy.
 * `lib/proposals.test.ts` (in `pnpm test`): names/order vs the catalogue, flag gating of route/nav/Studio/
   actions, ADMIN-only override, draft validation, item shape, override rules, seed refusal (incl. empty
   disclaimer), Sanity validators.
