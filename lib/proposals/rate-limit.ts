@@ -4,14 +4,26 @@
    every other customer with errors. Edge-runtime safe (Web Crypto, fetch only).
 
    Store: Upstash Redis over REST when KV_REST_API_URL + KV_REST_API_TOKEN are set (Vercel's Redis/KV
-   integration), so the limit holds across all instances; otherwise an in-memory window per instance (still
-   bounds one abuser per instance). IPs are hashed before they are used as keys. A store error fails OPEN:
-   customers must still see their proposal, and the API's own limits stay behind this one. */
+   integration), so the limit holds across all instances. Off Vercel (local dev, tests) without it, an in-memory
+   window per instance. IPs are hashed before they are used as keys.
+
+   Fails CLOSED (CTO, 1 Dec): if the store is down, or on Vercel no store is configured, the request is refused
+   (middleware answers 503 with Retry-After) rather than let through unlimited. The service worker still shows a
+   returning customer the copy they opened before. */
 
 export const PAGE_LIMIT_DEFAULT = 30; // page loads per IP per minute: far above a family reading, far below abuse
 export const WINDOW_MS = 60_000;
 
-export type LimitResult = { ok: boolean; count: number; limit: number; retryAfterSeconds: number };
+/** `storeDown`: the limit could not be checked (store error or not configured), so the request is refused. */
+export type LimitResult = { ok: boolean; count: number; limit: number; retryAfterSeconds: number; storeDown?: boolean };
+
+/** Retry-After while the store is down: short, so customers come back as soon as it recovers. */
+export const STORE_DOWN_RETRY_SECONDS = 15;
+
+/** Marks the limiter's own 503, so the service worker shows a saved copy only for it (not for any other 503). */
+export const STORE_DOWN_HEADER = "x-mason-limit";
+
+let lastStoreErrorLog = 0;
 
 export function pageLimit(value: string | undefined = process.env.PROPOSALS_PAGE_RATE_LIMIT): number {
   const parsed = Number(value);
@@ -20,7 +32,9 @@ export function pageLimit(value: string | undefined = process.env.PROPOSALS_PAGE
 
 /**
  * The real client IP. Only from headers a trusted proxy sets: on Vercel, `x-real-ip` and `x-forwarded-for` are
- * written by Vercel's edge (a client cannot forge them). Elsewhere these headers are client-controlled, so they
+ * written by Vercel's edge (a client cannot forge them). www.masoncompany.in is served by Vercel directly, with no
+ * Cloudflare or other proxy in front (CTO domain check, 1 Dec), so `x-real-ip` is the customer's own IP; the first
+ * `x-forwarded-for` entry is the fallback. Elsewhere these headers are client-controlled, so they
  * are used only when PROPOSALS_TRUST_PROXY_HEADERS=true (tests, or a self-hosted proxy that overwrites them).
  */
 export function clientIp(headers: Headers, trusted: boolean = process.env.VERCEL === "1" || process.env.PROPOSALS_TRUST_PROXY_HEADERS === "true"): string | null {
@@ -102,19 +116,27 @@ export function upstashWindowStore(url: string, token: string, fetcher: typeof f
 
 let fallback: ReturnType<typeof memoryWindowStore> | null = null;
 
-export function defaultWindowStore(): WindowStore {
-  const url = process.env.KV_REST_API_URL;
-  const token = process.env.KV_REST_API_TOKEN;
-  if (url && token) return upstashWindowStore(url, token);
-  if (!fallback) {
-    fallback = memoryWindowStore();
-    // Edge instances are many and short-lived: without the shared store the limit barely holds on Vercel.
-    if (process.env.VERCEL === "1") console.warn("proposalPageLimit: no KV store configured; per-instance limit only");
+/** On Vercel without the shared store: every increment fails, so the limiter fails closed (an in-memory window
+    on many short-lived Edge instances would barely limit anyone). */
+const unconfiguredStore: WindowStore = {
+  async increment() {
+    throw new Error("rate store not configured");
   }
+};
+
+/** Literal `process.env.X` reads: Next inlines/exposes env to Edge middleware by spotting these exact expressions. */
+const runtimeEnv = () => ({ KV_REST_API_URL: process.env.KV_REST_API_URL, KV_REST_API_TOKEN: process.env.KV_REST_API_TOKEN, VERCEL: process.env.VERCEL });
+
+export function defaultWindowStore(env: Record<string, string | undefined> = runtimeEnv()): WindowStore {
+  const url = env.KV_REST_API_URL;
+  const token = env.KV_REST_API_TOKEN;
+  if (url && token) return upstashWindowStore(url, token);
+  if (env.VERCEL === "1") return unconfiguredStore;
+  if (!fallback) fallback = memoryWindowStore();
   return fallback;
 }
 
-/** Fixed one-minute window per hashed IP. Fails open on store errors. */
+/** Fixed one-minute window per hashed IP. Fails CLOSED: a store error refuses the request (`storeDown`). */
 export async function limitPageView(ip: string, options: { store?: WindowStore; limit?: number; now?: () => number } = {}): Promise<LimitResult> {
   const limit = options.limit ?? pageLimit();
   const at = (options.now ?? Date.now)();
@@ -123,7 +145,13 @@ export async function limitPageView(ip: string, options: { store?: WindowStore; 
   try {
     const count = await (options.store ?? defaultWindowStore()).increment(`mason-web:p:${await hashIp(ip)}:${window}`, WINDOW_MS);
     return { ok: count <= limit, count, limit, retryAfterSeconds };
-  } catch {
-    return { ok: true, count: 0, limit, retryAfterSeconds };
+  } catch (error) {
+    // No IP or key in the log: only that the limit could not be checked.
+    // At most once a minute per instance (an outage would otherwise log every request). No IP or key.
+    if (at - lastStoreErrorLog >= WINDOW_MS) {
+      lastStoreErrorLog = at;
+      console.error(`proposalPageLimit: store unavailable, refusing (${error instanceof Error ? error.message : "error"})`);
+    }
+    return { ok: false, count: 0, limit, retryAfterSeconds: STORE_DOWN_RETRY_SECONDS, storeDown: true };
   }
 }

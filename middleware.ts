@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { proposalsEnabled } from "./lib/proposals/flag";
-import { clientIp, limitPageView } from "./lib/proposals/rate-limit";
+import { clientIp, limitPageView, STORE_DOWN_HEADER, STORE_DOWN_RETRY_SECONDS } from "./lib/proposals/rate-limit";
 
 /* Runs only for the customer proposal page (/p/…): a per-client-IP limit before the page renders and makes its
    signed call to mason-api (lib/proposals/rate-limit.ts). Does nothing while the Proposal Builder flag is off. */
@@ -17,9 +17,15 @@ export async function middleware(request: NextRequest) {
     return new NextResponse(null, { status: 405, headers: { allow: "GET, HEAD", ...QUIET_HEADERS } });
   }
   const ip = clientIp(request.headers);
-  if (!ip) return NextResponse.next(); // no trusted client IP (local dev without a proxy): nothing to key on
+  if (!ip) {
+    // On Vercel the edge always sets the IP headers: a request without them cannot be limited, so refuse it
+    // (fail closed). Elsewhere (local dev without a trusted proxy) there is nothing to key on.
+    if (process.env.VERCEL === "1") return unavailable(STORE_DOWN_RETRY_SECONDS);
+    return NextResponse.next();
+  }
   const result = await limitPageView(ip);
   if (result.ok) return NextResponse.next();
+  if (result.storeDown) return unavailable(result.retryAfterSeconds);
   return new NextResponse("Too many requests. Please wait a minute and open the link again.", {
     status: 429,
     headers: {
@@ -27,5 +33,13 @@ export async function middleware(request: NextRequest) {
       "retry-after": String(result.retryAfterSeconds),
       ...QUIET_HEADERS
     }
+  });
+}
+
+/** The limit could not be checked (rate store down or not configured): refuse rather than skip limiting. */
+function unavailable(retryAfterSeconds: number) {
+  return new NextResponse("This page is busy right now. Please open the link again in a moment.", {
+    status: 503,
+    headers: { "content-type": "text/plain; charset=utf-8", "retry-after": String(retryAfterSeconds), [STORE_DOWN_HEADER]: "store-down", ...QUIET_HEADERS }
   });
 }

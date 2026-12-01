@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { NextRequest } from "next/server";
-import { clientIp, hashIp, ipKey, limitPageView, memoryWindowStore, pageLimit, PAGE_LIMIT_DEFAULT, upstashWindowStore } from "./proposals/rate-limit";
+import { clientIp, defaultWindowStore, hashIp, ipKey, limitPageView, memoryWindowStore, pageLimit, PAGE_LIMIT_DEFAULT, STORE_DOWN_RETRY_SECONDS, upstashWindowStore } from "./proposals/rate-limit";
 import { signWebRequest, webSignatureHeaders, webSigningSecret, WEB_SIGNATURE_HEADER, WEB_TS_HEADER } from "./proposals/web-signing";
 
 /* Proposal go-live hardening (web): signed public calls, the per-client-IP limit, the Zoho note chip.
@@ -60,9 +60,29 @@ test("per-IP window: the limit+1st load in a minute is refused; next minute it r
   assert.equal(pageLimit("-1"), PAGE_LIMIT_DEFAULT);
 });
 
-test("store failure fails open (customers still see their proposal; the API's limits stay behind)", async () => {
+test("store failure fails CLOSED: refused with storeDown and a short Retry-After, never skipped", async () => {
   const broken = { increment: async () => { throw new Error("down"); } };
-  assert.equal((await limitPageView("203.0.113.5", { store: broken, limit: 1 })).ok, true);
+  const result = await limitPageView("203.0.113.5", { store: broken, limit: 1 });
+  assert.equal(result.ok, false);
+  assert.equal(result.storeDown, true);
+  assert.equal(result.retryAfterSeconds, STORE_DOWN_RETRY_SECONDS);
+});
+
+test("store choice: KV when configured; on Vercel without KV every check fails (closed); memory only off Vercel", async () => {
+  const realFetch = globalThis.fetch;
+  const urls: string[] = [];
+  globalThis.fetch = (async (url: string) => { urls.push(String(url)); return new Response(JSON.stringify([{ result: 7 }, { result: 1 }])); }) as unknown as typeof fetch;
+  try {
+    const kv = defaultWindowStore({ KV_REST_API_URL: "https://kv.example.test", KV_REST_API_TOKEN: "token-for-test", VERCEL: "1" });
+    assert.equal(await kv.increment("k", 60_000), 7);
+    assert.deepEqual(urls, ["https://kv.example.test/pipeline"], "the Upstash store was chosen");
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+  const unconfigured = defaultWindowStore({ VERCEL: "1" });
+  await assert.rejects(unconfigured.increment("k", 60_000));
+  assert.equal((await limitPageView("203.0.113.5", { store: unconfigured, limit: 30 })).storeDown, true);
+  assert.equal(await defaultWindowStore({}).increment("local-key", 60_000), 1);
 });
 
 test("Upstash store: INCR then PEXPIRE NX in one pipeline, bearer token, key without the raw IP", async () => {
@@ -111,6 +131,48 @@ test("middleware: 429 with Retry-After once one IP passes the limit; only /p/; n
   }
 });
 
+test("middleware fails closed on Vercel: no KV store → 503 + Retry-After; no client IP → 503; flag off → untouched", async () => {
+  const keys = ["NEXT_PUBLIC_PROPOSALS_ENABLED", "VERCEL", "KV_REST_API_URL", "KV_REST_API_TOKEN"] as const;
+  const saved = Object.fromEntries(keys.map((key) => [key, process.env[key]]));
+  try {
+    process.env.VERCEL = "1";
+    delete process.env.KV_REST_API_URL;
+    delete process.env.KV_REST_API_TOKEN;
+    const { middleware } = await import("../middleware");
+    const url = "https://www.example.test/p/AbcAbcAbcAbcAbcAbcAbc1";
+    process.env.NEXT_PUBLIC_PROPOSALS_ENABLED = "false";
+    assert.notEqual((await middleware(new NextRequest(url, { headers: { "x-real-ip": "192.0.2.90" } }))).status, 503);
+    process.env.NEXT_PUBLIC_PROPOSALS_ENABLED = "true";
+    const refused = await middleware(new NextRequest(url, { headers: { "x-real-ip": "192.0.2.90" } }));
+    assert.equal(refused.status, 503);
+    assert.equal(refused.headers.get("retry-after"), String(STORE_DOWN_RETRY_SECONDS));
+    assert.equal(refused.headers.get("cache-control"), "no-store");
+    assert.equal(refused.headers.get("x-mason-limit"), "store-down");
+    assert.equal((await middleware(new NextRequest(url))).status, 503);
+    // KV configured but the store errors: the same 503 end to end.
+    process.env.KV_REST_API_URL = "https://kv.example.test";
+    process.env.KV_REST_API_TOKEN = "token-for-test";
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = (async () => new Response("down", { status: 500 })) as unknown as typeof fetch;
+    try {
+      const down = await middleware(new NextRequest(url, { headers: { "x-real-ip": "192.0.2.91" } }));
+      assert.equal(down.status, 503);
+      assert.equal(down.headers.get("x-mason-limit"), "store-down");
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+    // Off Vercel with no trusted proxy: nothing to key on, so the request passes (by design, documented).
+    delete process.env.VERCEL;
+    delete process.env.KV_REST_API_URL;
+    assert.equal((await middleware(new NextRequest(url))).status, 200);
+  } finally {
+    for (const key of keys) {
+      if (saved[key] === undefined) delete process.env[key];
+      else process.env[key] = saved[key];
+    }
+  }
+});
+
 test("Zoho note: 'pending' is a neutral chip, never an error", () => {
   const source = read("app/(crm)/crm/proposals/new/customer-actions.tsx");
   assert.match(source, /note === "pending"\) return <span className=\{styles\.noteChip\}[^>]*>Zoho note pending<\/span>/);
@@ -120,12 +182,12 @@ test("Zoho note: 'pending' is a neutral chip, never an error", () => {
   assert.match(read("app/(crm)/crm/proposals/actions.ts"), /export type ZohoNote = "added" \| "failed" \| "skipped" \| "unchanged" \| "pending";/);
 });
 
-test("Upstash: an error on either command fails open instead of being ignored (keys never pile up unnoticed)", async () => {
+test("Upstash: an error on either command fails closed instead of being ignored (keys never pile up unnoticed)", async () => {
   const reply = (results: unknown) => (async () => new Response(JSON.stringify(results), { status: 200 })) as unknown as typeof fetch;
   for (const results of [[{ result: 1 }, { error: "ERR syntax error" }], [{ error: "WRONGTYPE" }, { result: 1 }], []]) {
     const store = upstashWindowStore("https://kv.example.test", "token-for-test", reply(results));
     await assert.rejects(store.increment("k", 60_000));
-    assert.equal((await limitPageView("203.0.113.5", { store, limit: 1 })).ok, true);
+    assert.equal((await limitPageView("203.0.113.5", { store, limit: 1 })).storeDown, true);
   }
 });
 
@@ -161,6 +223,6 @@ test("middleware: any method other than GET/HEAD on /p/ is 405 (never rendered, 
   }
 });
 
-test("service worker: a 429 on /p/ shows the copy opened before, if there is one", () => {
-  assert.match(read("public/proposals-sw.js"), /if \(response\.status === 429\) return \(await caches\.match\(url\.pathname, \{ cacheName: OPEN \}\)\) \|\| response;/);
+test("service worker: a 429, or the limiter's own 503, on /p/ shows the copy opened before, if there is one", () => {
+  assert.match(read("public/proposals-sw.js"), /if \(response\.status === 429 \|\| \(response\.status === 503 && response\.headers\.get\("x-mason-limit"\) === "store-down"\)\) return \(await caches\.match\(url\.pathname, \{ cacheName: OPEN \}\)\) \|\| response;/);
 });
