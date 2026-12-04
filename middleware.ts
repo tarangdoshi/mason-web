@@ -17,16 +17,14 @@ export async function middleware(request: NextRequest) {
     return new NextResponse(null, { status: 405, headers: { allow: "GET, HEAD", ...QUIET_HEADERS } });
   }
   const ip = clientIp(request.headers);
-  const dbg = (extra: string) => { const r = NextResponse.next(); r.headers.set("x-ft-debug", `vercel=${process.env.VERCEL ?? "unset"};kv=${process.env.KV_REST_API_URL ? 1 : 0};ip=${ip ? (ip.includes(":") ? "v6" : "v4") : "none"};${extra}`); return r; };
   if (!ip) {
-    if (process.env.VERCEL !== "1") return dbg("pass-no-ip");
     // On Vercel the edge always sets the IP headers: a request without them cannot be limited, so refuse it
     // (fail closed). Elsewhere (local dev without a trusted proxy) there is nothing to key on.
     if (process.env.VERCEL === "1") return unavailable(STORE_DOWN_RETRY_SECONDS);
     return NextResponse.next();
   }
   const result = await limitPageView(ip);
-  if (result.ok) return dbg(`count=${result.count};limit=${result.limit}`);
+  if (result.ok) return NextResponse.next();
   if (result.storeDown) return unavailable(result.retryAfterSeconds);
   return new NextResponse("Too many requests. Please wait a minute and open the link again.", {
     status: 429,
