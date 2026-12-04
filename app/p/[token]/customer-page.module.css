@@ -9,3 +9,109 @@
     padding: 12px 12px 32px;
   }
 }
+
+/* Sticky bottom bar with both prices and "Choose this option": phones only (≤ 430 px). */
+.chooseBar {
+  display: none;
+}
+
+@media (max-width: 430px) {
+  .main {
+    padding: 8px 8px calc(200px + env(safe-area-inset-bottom)); /* bar ≈ 155 px with the thanks line; room for larger text */
+  }
+
+  .chooseBar {
+    position: fixed;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 10;
+    display: block;
+    padding: 8px 12px calc(10px + env(safe-area-inset-bottom));
+    background: #fcf9f4;
+    box-shadow: 0 -1px 0 #d9d1c9, 0 -8px 24px rgb(28 28 25 / 10%);
+    font-family: var(--font-body), "Manrope", system-ui, sans-serif;
+    color: #1c1c19;
+  }
+
+  .chooseThanks {
+    min-height: 18px;
+    margin: 0 0 6px;
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 18px;
+    text-align: center;
+    color: #84422c;
+  }
+
+  /* Kept in the layout (an empty live region still exists) so screen readers announce the thanks. */
+  .chooseThanks:empty {
+    visibility: hidden;
+  }
+
+  .chooseOptions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+
+  .chooseOptions[data-single] {
+    grid-template-columns: 1fr;
+  }
+
+  .chooseOption {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+    padding: 8px 10px 10px;
+    border-radius: 12px;
+    background: #f0ede8;
+  }
+
+  .chooseOption[data-accent] {
+    background: #84422c;
+    color: #fff;
+  }
+
+  .chooseLabel {
+    margin: 0;
+    overflow: hidden;
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 1.3;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+
+  .choosePrice {
+    margin: 0;
+    font-size: 20px;
+    font-weight: 700;
+    line-height: 1.2;
+  }
+
+  .chooseButton {
+    min-height: 44px;
+    margin-top: 6px;
+    padding: 0 8px;
+    border: 0;
+    border-radius: 999px;
+    background: #84422c;
+    font: inherit;
+    font-size: 14px;
+    font-weight: 700;
+    color: #fff;
+    cursor: pointer;
+  }
+
+  .chooseOption[data-accent] .chooseButton {
+    background: #fff;
+    color: #84422c;
+  }
+
+  .chooseButton[aria-pressed="true"] {
+    outline: 2px solid currentColor;
+    outline-offset: 2px;
+  }
+}

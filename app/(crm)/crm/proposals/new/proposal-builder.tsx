@@ -600,6 +600,26 @@ export default function ProposalBuilder({ isAdmin, initialZohoLeadId, today, sta
         </ol>
       </section>
 
+      {/* Phones (≤ 430 px): a slim totals bar stays at the bottom while ticking the checklist with one thumb. It sits
+          just before the full totals, so it scrolls away once they come into view (never two copies on screen). */}
+      <div className={styles.phoneTotals} data-testid="phone-totals" aria-hidden="true" data-stale={stale || undefined} data-updating={status.kind === "waiting" || status.kind === "pricing" || undefined}>
+        <div>
+          <span>Essential</span>
+          <strong data-testid="phone-total-essential">{formatRupees(essentialShown)}</strong>
+        </div>
+        <div>
+          <span>Essential + Add-on</span>
+          <strong data-testid="phone-total-addon">{addonCount === 0 ? "None" : formatRupees(addonShown)}</strong>
+        </div>
+        <button
+          type="button"
+          tabIndex={-1}
+          className={styles.phoneTotalsJump}
+          onClick={() => document.getElementById("proposal-totals")?.scrollIntoView({ behavior: "smooth", block: "start" })}
+        >
+          Next ↓
+        </button>
+      </div>
       <aside className={styles.totals} aria-labelledby="proposal-totals" aria-live="polite">
         <h3 id="proposal-totals">Totals</h3>
         <div className={styles.totalCards} data-stale={stale || undefined} data-updating={status.kind === "waiting" || status.kind === "pricing" || undefined}>

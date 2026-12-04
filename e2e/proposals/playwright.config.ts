@@ -1,7 +1,8 @@
 import path from "node:path";
 import { defineConfig, devices } from "@playwright/test";
 
-/* Proposal Builder staff screen and customer page at tablet sizes (plus one phone), against a synthetic mock API.
+/* Proposal Builder staff screen and customer page at tablet and phone sizes (iPhone 14/15, Pixel 7; the main flow
+   also in WebKit), against a synthetic mock API.
    Copy comes from the bundled approved seed (PROPOSALS_CONTENT_SOURCE=seed), never from Sanity.
    The golden visual test (@golden) runs once, at A4 scale, against the approved 20 Nov page 1.
    Two Next dev servers: one with NEXT_PUBLIC_PROPOSALS_ENABLED=true, one with it off (must 404).
@@ -32,8 +33,11 @@ const nextServer = (port: number, enabled: boolean) => ({
   }
 });
 
-// Chromium for every profile (WebKit is not installed in CI or locally); viewport, touch and UA follow the device.
+// Chromium for the device profiles (viewport, touch and UA follow the device); real WebKit for the Safari run
+// (`pnpm exec playwright install webkit` once; there is no CI Playwright job).
 const chromium = (device: (typeof devices)[string]) => ({ ...device, browserName: "chromium" as const, defaultBrowserType: "chromium" as const });
+// The phone-first specs plus the customer page and staff screen (the field team uses phones, 1 Dec).
+const PHONE_SPECS = /(phone|customer-page|proposal-builder)\.spec\.ts$/;
 
 export default defineConfig({
   testDir: ".",
@@ -51,6 +55,12 @@ export default defineConfig({
     { name: "ipad-landscape", use: chromium(devices["iPad (gen 7) landscape"]), grepInvert: /@golden/ },
     { name: "android-tablet", use: chromium(devices["Galaxy Tab S4"]), grepInvert: /@golden/ },
     { name: "android-phone", use: chromium(devices["Pixel 7"]), grepInvert: /@golden/ },
+    { name: "iphone-14", use: chromium(devices["iPhone 14"]), testMatch: PHONE_SPECS, grepInvert: /@golden/ },
+    { name: "iphone-15", use: chromium(devices["iPhone 15"]), testMatch: PHONE_SPECS, grepInvert: /@golden/ },
+    // The narrowest field phones (360 px): badge hidden, staff checklist at its tightest.
+    { name: "phone-360", use: chromium(devices["Galaxy S8"]), testMatch: /phone\.spec\.ts$/, grepInvert: /@golden/ },
+    // Safari: the main flow in real WebKit on an iPhone 15 profile (the phones may be iPhones).
+    { name: "webkit-iphone-15", use: { ...devices["iPhone 15"] }, grep: /@main/ },
     { name: "a4-golden", use: { browserName: "chromium", viewport: { width: 1280, height: 1400 }, deviceScaleFactor: 1 }, grep: /@golden/ }
   ],
   webServer: [

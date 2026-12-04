@@ -1,5 +1,4 @@
-/* "Lost" reasons for a proposal the customer did not take. First cut: the CMO will refine the wording and the
-   list. Keys are what the API stores (POST /api/v1/internal/proposals/:id/lost, docs/proposals-web.md), so a
+/* "Lost" reasons for a proposal the customer did not take (CTO list, 1 Dec; "other" needs a note). Keys are what the API stores (POST /api/v1/internal/proposals/:id/lost, docs/proposals-web.md), so a
    label can change freely; a new key needs the API to accept it too. */
 
 export const LOST_REASONS = [
@@ -7,6 +6,8 @@ export const LOST_REASONS = [
   { key: "timing", label: "Timing" },
   { key: "family_decision", label: "Family decision" },
   { key: "not_needed", label: "Not needed" },
+  { key: "went_elsewhere", label: "Went elsewhere / did it themselves" },
+  { key: "no_response", label: "No response" },
   { key: "other", label: "Other" }
 ] as const;
 

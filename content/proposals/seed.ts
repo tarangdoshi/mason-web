@@ -22,8 +22,12 @@ export type TemplateSeed = {
     headerLabel: string;
     eyebrow: string;
     title: string;
+    /** Phones (≤ 430 px): a shorter headline, at most 40 characters. Unset ⇒ the title. */
+    phoneTitle?: string;
     intro: string;
     reassurances: Titled[];
+    /** Phones: the trust band as one row of 3 short chips. Unset ⇒ the reassurance titles. */
+    trustChips?: string[];
     sectionHeading: string;
     essentialOptionLabel: string;
     essentialTitle: string;
@@ -77,6 +81,7 @@ export const templateSeed: TemplateSeed = {
     headerLabel: "Proposal · {date}",
     eyebrow: "Prepared for {customerName}",
     title: "Steadier support, right where you need it",
+    phoneTitle: "Steadier support, where you need it",
     intro:
       "Thank you for welcoming us into your home. Based on our inspection, here is what we recommend for your bathroom, so every routine stays comfortable and fully in your control. Every price below is installed and final.",
     reassurances: [
@@ -84,6 +89,7 @@ export const templateSeed: TemplateSeed = {
       { title: "No renovation", body: "We upgrade your existing bathroom." },
       { title: "Simple pricing", body: "No GST, no hidden charges." }
     ],
+    trustChips: ["Mason-trained technicians", "No renovation", "No hidden charges"],
     sectionHeading: "Choose your package",
     essentialOptionLabel: "Option A",
     essentialTitle: "Essential Package",
@@ -147,6 +153,11 @@ const REQUIRED_TEMPLATE_TEXT = [
   "addonPage.priceStripEssentialLabel", "addonPage.priceStripAddonLabel", "paymentHeading", "disclaimer"
 ];
 
+/** Phone copy limits (CTO phone-first update, 1 Dec): headlines on phones ≤ 40 characters; chips short enough
+    for one row of three at 360 px. */
+export const PHONE_HEADLINE_MAX = 40;
+export const TRUST_CHIP_MAX = 28;
+
 /** Every problem that stops the seed being written. Empty means it is safe to seed. */
 export function seedProblems(components: Record<string, ComponentSeed>, template: TemplateSeed): string[] {
   const problems: string[] = [];
@@ -169,6 +180,10 @@ export function seedProblems(components: Record<string, ComponentSeed>, template
   }
   if (template.paymentTerms.length === 0 || template.paymentTerms.some((term) => !term.trim())) problems.push("payment terms are empty");
   if (template.whatHappensNext.length === 0 || template.whatHappensNext.some((item) => !item.title.trim())) problems.push("what-happens-next steps are empty");
+  const { phoneTitle, trustChips } = template.optionsPage;
+  if (phoneTitle !== undefined && (!phoneTitle.trim() || phoneTitle.length > PHONE_HEADLINE_MAX)) problems.push(`optionsPage.phoneTitle must be 1–${PHONE_HEADLINE_MAX} characters`);
+  if (phoneTitle?.includes("{")) problems.push("optionsPage.phoneTitle cannot use placeholders (its length must be known)");
+  if (trustChips && (trustChips.length > 3 || trustChips.some((chip) => !chip.trim() || chip.length > TRUST_CHIP_MAX))) problems.push(`optionsPage.trustChips: at most 3, each 1–${TRUST_CHIP_MAX} characters`);
   return problems;
 }
 
