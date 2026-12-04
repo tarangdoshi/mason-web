@@ -21,6 +21,9 @@ test("phone copy limits: a phone headline over 40 characters or a fourth chip is
   assert.match(seedProblems(componentSeeds, long).join("\n"), /phoneTitle must be 1–40 characters/);
   const ok = { ...templateSeed, optionsPage: { ...templateSeed.optionsPage, phoneTitle: "x".repeat(PHONE_HEADLINE_MAX) } };
   assert.deepEqual(seedProblems(componentSeeds, ok), []);
+  const placeholder = { ...templateSeed, optionsPage: { ...templateSeed.optionsPage, phoneTitle: "For {customerName}" } };
+  assert.match(seedProblems(componentSeeds, placeholder).join("\n"), /phoneTitle cannot use placeholders/);
+  assert.ok((templateSeed.optionsPage.phoneTitle ?? "").length <= PHONE_HEADLINE_MAX);
   const four = { ...templateSeed, optionsPage: { ...templateSeed.optionsPage, trustChips: ["a", "b", "c", "d"] } };
   assert.match(seedProblems(componentSeeds, four).join("\n"), /trustChips/);
 });

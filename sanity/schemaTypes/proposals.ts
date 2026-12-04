@@ -145,7 +145,7 @@ export const proposalTemplate = defineType({
           title: "Title on phones (max 40 characters)",
           type: "string",
           description: "Shown instead of the title on phones (430 px wide or less). Leave empty to use the title.",
-          validation: (rule) => rule.max(40).custom(placeholderCheck)
+          validation: (rule) => rule.max(40).custom((value) => typeof value === "string" && value.includes("{") ? "No placeholders here: the phone headline must stay within 40 characters." : true)
         }),
         copy("intro", "Introduction", { required: true, text: true }),
         defineField({ name: "reassurances", title: "Reassurances", type: "array", of: [titledText("reassurance", "Reassurance")], validation: (rule) => rule.max(3) }),

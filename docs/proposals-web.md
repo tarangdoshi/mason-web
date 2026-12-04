@@ -244,7 +244,11 @@ The field team uses phones, not tablets. Everything below is screen-only: the A4
 * **Icon placeholders:** a component with no published photo shows a line icon in Mason colours
   (`components/proposals/ComponentIcon.tsx`, 24×24, `currentColor`). These are placeholders until the CMO's SVG
   set arrives; swap the paths in that one file.
-* **Tests:** Playwright projects `iphone-14`, `iphone-15` (Chromium device emulation) and `android-phone` (Pixel 7)
+* **Before the flag goes on (Studio):** the seed never overwrites a template that already exists, so set
+  "Title on phones" (seeded "Steadier support, where you need it", 35 characters; the CMO may change it) and the 3
+  "Trust chips on phones" on the existing `proposalTemplate` v1 by hand. Without them, phones show the full
+  41-character title and the reassurance titles ("Simple pricing" rather than "No hidden charges").
+* **Tests:** Playwright projects `phone-360` (Galaxy S8, phone spec only), `iphone-14`, `iphone-15` (Chromium device emulation) and `android-phone` (Pixel 7)
   run `phone.spec.ts` with the customer and staff specs. `webkit-iphone-15` runs the `@main` flows in real WebKit
   (run `pnpm exec playwright install webkit` once).
 

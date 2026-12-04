@@ -602,13 +602,13 @@ export default function ProposalBuilder({ isAdmin, initialZohoLeadId, today, sta
 
       {/* Phones (≤ 430 px): a slim totals bar stays at the bottom while ticking the checklist with one thumb. It sits
           just before the full totals, so it scrolls away once they come into view (never two copies on screen). */}
-      <div className={styles.phoneTotals} data-testid="phone-totals" aria-hidden="true" data-stale={stale || undefined}>
+      <div className={styles.phoneTotals} data-testid="phone-totals" aria-hidden="true" data-stale={stale || undefined} data-updating={status.kind === "waiting" || status.kind === "pricing" || undefined}>
         <div>
           <span>Essential</span>
           <strong data-testid="phone-total-essential">{formatRupees(essentialShown)}</strong>
         </div>
         <div>
-          <span>+ Add-on</span>
+          <span>Essential + Add-on</span>
           <strong data-testid="phone-total-addon">{addonCount === 0 ? "None" : formatRupees(addonShown)}</strong>
         </div>
         <button

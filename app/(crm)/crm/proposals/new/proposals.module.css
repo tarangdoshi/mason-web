@@ -607,6 +607,10 @@ a.primary {
     box-shadow: 0 -6px 24px rgba(28, 28, 25, 0.1);
   }
 
+  .phoneTotals[data-updating] strong {
+    opacity: 0.45;
+  }
+
   .phoneTotals[data-stale] strong {
     color: var(--muted);
     text-decoration: line-through;

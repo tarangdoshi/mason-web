@@ -70,6 +70,7 @@ export default function CustomerProposal({ doc, token, apiBase }: { doc: Proposa
                 type="button"
                 className={styles.chooseButton}
                 aria-pressed={chosen === option}
+                aria-label={`Choose ${label}, ${price}`}
                 data-testid={`choose-${option}`}
                 onClick={() => choose(option)}
               >

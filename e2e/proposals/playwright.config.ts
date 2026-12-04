@@ -57,6 +57,8 @@ export default defineConfig({
     { name: "android-phone", use: chromium(devices["Pixel 7"]), grepInvert: /@golden/ },
     { name: "iphone-14", use: chromium(devices["iPhone 14"]), testMatch: PHONE_SPECS, grepInvert: /@golden/ },
     { name: "iphone-15", use: chromium(devices["iPhone 15"]), testMatch: PHONE_SPECS, grepInvert: /@golden/ },
+    // The narrowest field phones (360 px): badge hidden, staff checklist at its tightest.
+    { name: "phone-360", use: chromium(devices["Galaxy S8"]), testMatch: /phone\.spec\.ts$/, grepInvert: /@golden/ },
     // Safari: the main flow in real WebKit on an iPhone 15 profile (the phones may be iPhones).
     { name: "webkit-iphone-15", use: { ...devices["iPhone 15"] }, grep: /@main/ },
     { name: "a4-golden", use: { browserName: "chromium", viewport: { width: 1280, height: 1400 }, deviceScaleFactor: 1 }, grep: /@golden/ }

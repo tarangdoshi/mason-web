@@ -31,6 +31,12 @@ test.beforeEach(async ({ request, page }) => {
 test("@phone customer page: one column, trust chips in one row, cards photo-or-icon on top, A4 layout untouched", async ({ page }, testInfo) => {
   await page.goto(`/p/${GOLDEN}`);
   await noSidewaysScroll(page);
+  // The phone headline (≤ 40 characters) replaces the title.
+  // Rendered text only (the full title stays in the DOM, display:none on phones).
+  await expect.poll(() => page.getByTestId("proposal-title").innerText()).toBe("Steadier support, where you need it");
+  expect((await page.getByTestId("proposal-title").innerText()).length).toBeLessThanOrEqual(40);
+  // The smallest phones drop the "Most complete" badge; from 375 px it stays.
+  await expect(page.getByTestId("proposal-addon-badge")).toBeVisible({ visible: page.viewportSize()!.width >= 375 });
   const chips = page.getByTestId("proposal-trust-chips").locator("li");
   await expect(chips).toHaveText(["Mason-trained technicians", "No renovation", "No hidden charges"]);
   const boxes = await Promise.all([0, 1, 2].map(async (n) => (await chips.nth(n).boundingBox())!));
@@ -83,8 +89,16 @@ test("@phone @main customer page: sticky bar with both prices; Choose this optio
   expect(Math.round(box.y + box.height)).toBe(page.viewportSize()!.height);
 
   await expect(page.getByTestId("choose-thanks")).toHaveText("");
+  // Each button names its option and price for screen readers.
+  await expect(page.getByRole("button", { name: /^Choose Essential Package, ₹13,999$/ })).toBeVisible();
   await page.getByTestId("choose-addon").click();
   await expect(page.getByTestId("choose-thanks")).toHaveText("Thanks, we'll confirm with you");
+  // With the thanks line showing, the end of the page still clears the (taller) bar.
+  const room = await page.evaluate(() => {
+    const rect = document.querySelector('[data-testid="proposal-disclaimer"]')!.getBoundingClientRect();
+    return document.documentElement.scrollHeight - (rect.bottom + window.scrollY);
+  });
+  expect(room).toBeGreaterThanOrEqual((await bar.boundingBox())!.height);
   await expect(page.getByTestId("choose-addon")).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByTestId("choose-addon")).toHaveText("Chosen");
   await expect.poll(async () => (await events(page)).at(-1)?.body).toEqual({ type: "option_chosen", option: "addon" });
@@ -157,6 +171,13 @@ test("@main staff → customer on a phone: build, price, Show family, share, ope
   await page.getByTestId("share-start").click();
   await page.getByTestId("share-confirm-yes").click();
   await expect(page.getByTestId("share-ready")).toBeVisible({ timeout: 30_000 });
+  // The A4 copy the PDF is made from keeps the approved layout: no icons, no chips, the full title.
+  const pdf = page.getByTestId("pdf-document");
+  if (await pdf.count()) {
+    for (const icon of await pdf.locator("[data-testid^=doc-item-icon-]").all()) await expect(icon).toBeHidden();
+    await expect(pdf.getByTestId("pdf-trust-chips")).toBeHidden();
+    await expect(pdf.getByTestId("pdf-title")).toContainText("Steadier support, right where you need it");
+  }
   const link = await page.getByTestId("share-link").inputValue();
   expect(link).toMatch(/\/p\/[A-Za-z0-9_-]+$/);
 
