@@ -168,16 +168,27 @@ test("@main staff → customer on a phone: build, price, Show family, share, ope
   await page.getByTestId("show-family").click();
   await expect(page.getByTestId("family-view").getByTestId("family-page-1")).toContainText("Prepared for Mrs Example");
   await page.getByTestId("family-close").click();
+  // The A4 copy the PDF is made from exists only while the PDF renders: record what it shows the moment it mounts.
+  await page.evaluate(() => {
+    const w = window as unknown as { __a4?: { icons: number; chips: string; title: string } };
+    const record = () => {
+      const doc = document.querySelector<HTMLElement>('[data-testid="pdf-document"]');
+      if (!doc || w.__a4) return;
+      const visible = (el: Element) => getComputedStyle(el).display !== "none";
+      w.__a4 = {
+        icons: [...doc.querySelectorAll("[data-testid^=doc-item-icon-]")].filter(visible).length,
+        chips: getComputedStyle(doc.querySelector('[data-testid="pdf-trust-chips"]')!).display,
+        title: doc.querySelector<HTMLElement>('[data-testid="pdf-title"]')!.innerText.trim()
+      };
+    };
+    new MutationObserver(record).observe(document.body, { childList: true, subtree: true });
+  });
   await page.getByTestId("share-start").click();
   await page.getByTestId("share-confirm-yes").click();
   await expect(page.getByTestId("share-ready")).toBeVisible({ timeout: 30_000 });
-  // The A4 copy the PDF is made from keeps the approved layout: no icons, no chips, the full title.
-  const pdf = page.getByTestId("pdf-document");
-  if (await pdf.count()) {
-    for (const icon of await pdf.locator("[data-testid^=doc-item-icon-]").all()) await expect(icon).toBeHidden();
-    await expect(pdf.getByTestId("pdf-trust-chips")).toBeHidden();
-    await expect(pdf.getByTestId("pdf-title")).toContainText("Steadier support, right where you need it");
-  }
+  // The A4 layout is unchanged on a phone: no icons, no chips, the full title.
+  const a4 = await page.evaluate(() => (window as unknown as { __a4?: unknown }).__a4);
+  expect(a4).toEqual({ icons: 0, chips: "none", title: "Steadier support, right where you need it" });
   const link = await page.getByTestId("share-link").inputValue();
   expect(link).toMatch(/\/p\/[A-Za-z0-9_-]+$/);
 
