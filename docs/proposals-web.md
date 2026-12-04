@@ -180,8 +180,9 @@ signal, share and accept are queued and the "Open the payments case" link appear
 
 ### Lost
 
-"Mark as lost" → reason (Price, Timing, Family decision, Not needed, Other; `lib/proposals/lost.ts`, CMO to
-refine the wording) and a note (required for Other; no phone numbers or emails) → confirmation → closed
+"Mark as lost" → reason (Price, Timing, Family decision, Not needed, Went elsewhere / did it themselves, No
+response, Other; keys `price`, `timing`, `family_decision`, `not_needed`, `went_elsewhere`, `no_response`,
+`other`; `lib/proposals/lost.ts`, CTO list 1 Dec) and a note (required for Other; no phone numbers or emails) → confirmation → closed
 (`POST /:id/lost`; the customer link stays live, showing "lost"). Queued when offline.
 
 ### Photos on old Safari
@@ -225,6 +226,28 @@ Env: `PROPOSALS_WEB_SIGNING_SECRET` is already set (sensitive) on aegis-living-w
 directly), and Upstash Redis is connected to aegis-living-web for Production and Preview. The flag stays off in
 Production until the founder's field test on a Preview deployment passes.
 
+## Phone-first (CTO update, 1 Dec)
+
+The field team uses phones, not tablets. Everything below is screen-only: the A4 PDF (`mode="a4"`) is unchanged.
+
+* **Customer page `/p/[token]` at ≤ 430 px:** one column. Component cards show the visual on top at 16:9, then
+  name + qty, then the benefit line. The trust band is one row of 3 chips (`optionsPage.trustChips`, Studio: "Trust
+  chips on phones", each ≤ 28 characters; seeded "Mason-trained technicians · No renovation · No hidden charges";
+  falls back to the reassurance titles). An optional phone headline (`optionsPage.phoneTitle`, ≤ 40 characters)
+  replaces the title on phones. The "Most complete" badge is hidden below 375 px, where it would crowd the option
+  heading. The full disclaimer stays at the end, 12 px, never collapsed.
+* **Sticky bottom bar** (≤ 430 px) with both prices and a **Choose this option** button per option: it logs
+  `option_chosen` and shows "Thanks, we'll confirm with you". There is no customer self-accept: staff record the
+  Accept. A proposal without an add-on has one price and one button.
+* **Staff screen at 360–430 px:** tighter panels and rows for one-thumb use, plus a slim sticky totals bar
+  (Essential, + Add-on, "Next ↓"). It sits just before the full totals, so it scrolls away when they come into view.
+* **Icon placeholders:** a component with no published photo shows a line icon in Mason colours
+  (`components/proposals/ComponentIcon.tsx`, 24×24, `currentColor`). These are placeholders until the CMO's SVG
+  set arrives; swap the paths in that one file.
+* **Tests:** Playwright projects `iphone-14`, `iphone-15` (Chromium device emulation) and `android-phone` (Pixel 7)
+  run `phone.spec.ts` with the customer and staff specs. `webkit-iphone-15` runs the `@main` flows in real WebKit
+  (run `pnpm exec playwright install webkit` once).
+
 ## Gaps for the api lane (please pick up in docs/proposals.md)
 
 The api-proposals lane (branch `feat/proposal-builder-phase2-api`) is building token issue/revoke, private PDF
@@ -252,6 +275,11 @@ are gone.
 
 `proposalDate` (previous gap) is stored by the API on main; accepting `null` (the web sends it when the field
 is cleared) is part of the api-proposals lane's task.
+
+11. **Lost reasons (phone-first update, 1 Dec):** the web now offers `went_elsewhere` and `no_response` as well. The API's
+   `LOST_REASONS` (`src/proposals/service.ts`) still accepts only `price`, `timing`, `family_decision`,
+   `not_needed` and `other`, so it refuses the two new ones with a 400 until it is extended. Additive change, no
+   migration (the reason is stored in the LOST event's `meta`).
 
 **Phase 3 web follow-ups** (not blocking the dark merge): prune old `/_next/static` entries from the shell
 cache after deploys (it only grows today; bump `VERSION` in `public/proposals-sw.js` to reset it); a second

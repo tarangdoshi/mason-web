@@ -140,8 +140,23 @@ export const proposalTemplate = defineType({
         copy("headerLabel", "Header label", { required: true }),
         copy("eyebrow", "Eyebrow", { required: true }),
         copy("title", "Title", { required: true }),
+        defineField({
+          name: "phoneTitle",
+          title: "Title on phones (max 40 characters)",
+          type: "string",
+          description: "Shown instead of the title on phones (430 px wide or less). Leave empty to use the title.",
+          validation: (rule) => rule.max(40).custom(placeholderCheck)
+        }),
         copy("intro", "Introduction", { required: true, text: true }),
         defineField({ name: "reassurances", title: "Reassurances", type: "array", of: [titledText("reassurance", "Reassurance")], validation: (rule) => rule.max(3) }),
+        defineField({
+          name: "trustChips",
+          title: "Trust chips on phones (3 short phrases)",
+          type: "array",
+          description: "One row of 3 chips under the title on phones, e.g. “No renovation”. Leave empty to use the reassurance titles.",
+          of: [defineArrayMember({ type: "string", validation: (rule) => rule.required().max(28) })],
+          validation: (rule) => rule.max(3)
+        }),
         copy("sectionHeading", "Section heading", { required: true }),
         copy("essentialOptionLabel", "Option A label", { required: true }),
         copy("essentialTitle", "Option A title", { required: true }),

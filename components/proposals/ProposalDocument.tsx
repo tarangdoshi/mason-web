@@ -2,6 +2,7 @@ import type { KeyboardEvent } from "react";
 import { Newsreader } from "next/font/google";
 import { cardBody, documentDensity, optionLine, type DocItem, type ProposalDoc } from "../../lib/proposals/document";
 import { photoSources } from "../../lib/proposals/photos";
+import ComponentIcon from "./ComponentIcon";
 import styles from "./proposal-document.module.css";
 
 // Newsreader with its optical-size axis, as in the approved design (display sizes use the finer display cut).
@@ -73,7 +74,12 @@ function ItemCards({ items, showQty }: { items: DocItem[]; showQty: "always" | "
         >
           {item.photoUrl ? (
             <ItemPhoto url={item.photoUrl} />
-          ) : null}
+          ) : (
+            // No published photo: a line icon in Mason colours (screen only; the A4 PDF layout is unchanged).
+            <span className={styles.itemIcon} data-testid={`doc-item-icon-${item.key}`}>
+              <ComponentIcon componentKey={item.key} />
+            </span>
+          )}
           <div className={styles.itemText}>
             <div className={styles.itemHead}>
               <h3 className={styles.itemName}>{item.name}</h3>
@@ -119,6 +125,10 @@ export default function ProposalDocument({ doc, mode = "screen", chosen = null, 
         }
       : {};
   const forLine = `For ${doc.customerName}`;
+  // Phones: the trust band is one row of short chips (falls back to the reassurance titles).
+  const trustChips = (options.trustChips?.filter((chip) => chip.trim()) ?? []).length
+    ? options.trustChips!.filter((chip) => chip.trim())
+    : options.reassurances.map((item) => item.title);
   const hasAddon = doc.addonPrice !== null;
 
   return (
@@ -127,10 +137,22 @@ export default function ProposalDocument({ doc, mode = "screen", chosen = null, 
       <section className={styles.page} data-testid={`${idPrefix}-page-1`} aria-label="Page 1 of 3: your options">
         <Header right={options.headerLabel} large />
         <p className={styles.eyebrow} data-testid={`${idPrefix}-eyebrow`}>{options.eyebrow}</p>
-        <h1 className={styles.title}>{options.title}</h1>
+        <h1 className={styles.title} data-testid={`${idPrefix}-title`}>
+          {options.phoneTitle ? (
+            <>
+              <span className={styles.titleFull}>{options.title}</span>
+              <span className={styles.titlePhone}>{options.phoneTitle}</span>
+            </>
+          ) : options.title}
+        </h1>
         <p className={styles.intro}>{options.intro}</p>
+        {trustChips.length ? (
+          <ul className={styles.trustChips} data-testid={`${idPrefix}-trust-chips`}>
+            {trustChips.slice(0, 3).map((chip) => <li key={chip}>{chip}</li>)}
+          </ul>
+        ) : null}
         {options.reassurances.length ? (
-          <div className={styles.reassurances}>
+          <div className={styles.reassurances} data-has-chips={trustChips.length ? "" : undefined}>
             {options.reassurances.map((item) => (
               <div key={item.title}>
                 <h2 className={styles.reassuranceTitle}>{item.title}</h2>
@@ -166,7 +188,7 @@ export default function ProposalDocument({ doc, mode = "screen", chosen = null, 
             <div className={styles.optionCard} data-accent="" data-chosen={chosen === "addon" ? "" : undefined} data-testid={`${idPrefix}-option-addon`} {...cardProps("addon")}>
               <div className={styles.optionLabelRow}>
                 <p className={styles.optionLabel}>{options.addonOptionLabel}</p>
-                {options.addonBadge ? <span className={styles.badge}>{options.addonBadge}</span> : null}
+                {options.addonBadge ? <span className={styles.badge} data-testid={`${idPrefix}-addon-badge`}>{options.addonBadge}</span> : null}
               </div>
               <h3 className={styles.optionTitle}>{options.addonTitle}</h3>
               <p className={styles.optionPrice}>{doc.addonPrice}</p>

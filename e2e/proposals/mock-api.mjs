@@ -206,7 +206,7 @@ createServer(async (req, res) => {
     return send(res, 200, { data: { proposal, commercialCaseId: proposal.commercialCaseId } });
   }
   if (action === "lost") {
-    const reasons = ["price", "timing", "family_decision", "not_needed", "other"];
+    const reasons = ["price", "timing", "family_decision", "not_needed", "went_elsewhere", "no_response", "other"];
     if (!reasons.includes(body?.reason) || (body.reason === "other" && !(body.note ?? "").trim())) return send(res, 400, { error: "Invalid proposal input." });
     if (proposal.status === "ACCEPTED") return send(res, 409, { error: "An accepted proposal cannot be marked lost.", code: "ALREADY_ACCEPTED" });
     Object.assign(proposal, { status: "LOST", lost: { reason: body.reason, note: body.note ?? null } });

@@ -255,7 +255,8 @@ test("agent accept: an overridden price is refused before anything is sent; netw
 });
 
 test("lost: picklist (CMO to refine) and note rules", () => {
-  assert.deepEqual(LOST_REASONS.map((reason) => reason.key), ["price", "timing", "family_decision", "not_needed", "other"]);
+  assert.deepEqual(LOST_REASONS.map((reason) => reason.key), ["price", "timing", "family_decision", "not_needed", "went_elsewhere", "no_response", "other"]);
+  assert.equal(lostReasonLabel("went_elsewhere"), "Went elsewhere / did it themselves");
   assert.equal(isLostReason("price"), true);
   assert.equal(isLostReason("cheaper"), false);
   assert.equal(lostReasonLabel("family_decision"), "Family decision");

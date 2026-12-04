@@ -749,3 +749,128 @@
     margin-top: 20px;
   }
 }
+
+/* ---------- Phone-first (CTO update, 1 Dec): ≤ 430 px, screen only ---------- */
+
+/* Shown only on phones; the A4 page (and so the PDF) never shows them. */
+.trustChips,
+.titlePhone {
+  display: none;
+}
+
+/* No published photo: a line icon in Mason colours, the size of the photo it stands in for. */
+.itemIcon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 56px;
+  height: 56px;
+  flex: none;
+  border-radius: 10px;
+  background: var(--panel);
+  color: var(--accent);
+}
+
+.itemIcon svg {
+  width: 30px;
+  height: 30px;
+}
+
+.doc[data-mode="a4"] .itemIcon {
+  display: none;
+}
+
+@media (max-width: 430px) {
+  .doc[data-mode="screen"] .page {
+    padding: 24px 16px 20px;
+  }
+
+  .doc[data-mode="screen"] .title,
+  .doc[data-mode="screen"] .partTitle {
+    font-size: 30px;
+    font-variation-settings: "opsz" 30;
+  }
+
+  .doc[data-mode="screen"] .titleFull {
+    display: none;
+  }
+
+  .doc[data-mode="screen"] .titlePhone {
+    display: inline;
+  }
+
+  /* Trust band: one row of 3 chips. */
+  .doc[data-mode="screen"] .trustChips {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+    margin-top: 16px;
+    list-style: none;
+  }
+
+  .doc[data-mode="screen"] .trustChips li {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 44px;
+    padding: 6px 8px;
+    border-radius: 12px;
+    background: var(--panel);
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 1.25;
+    text-align: center;
+    color: var(--ink);
+    overflow-wrap: anywhere;
+  }
+
+  .doc[data-mode="screen"] .reassurances[data-has-chips] {
+    display: none;
+  }
+
+  .doc[data-mode="screen"] .optionLabelRow {
+    flex-wrap: wrap;
+    row-gap: 8px;
+  }
+
+  /* Component cards: photo (16:9) on top, then name + qty, then the benefit line. */
+  .doc[data-mode="screen"] .itemCard {
+    flex-direction: column;
+    gap: 0;
+    padding: 0;
+    overflow: hidden;
+  }
+
+  .doc[data-mode="screen"] .itemPhoto,
+  .doc[data-mode="screen"] .itemIcon {
+    width: 100%;
+    height: auto;
+    aspect-ratio: 16 / 9;
+    border-radius: 0;
+  }
+
+  .doc[data-mode="screen"] .itemIcon svg {
+    width: 56px;
+    height: 56px;
+  }
+
+  .doc[data-mode="screen"] .itemText {
+    padding: 14px 16px 16px;
+  }
+
+  .doc[data-mode="screen"] .itemHead {
+    flex-wrap: wrap;
+  }
+
+  /* The disclaimer stays in full at the end, 12 px, never collapsed. */
+  .doc[data-mode="screen"] .disclaimer {
+    font-size: 12px;
+  }
+}
+
+/* The smallest phones: the "Most complete" badge would crowd the option heading, so it goes. */
+@media (max-width: 374.98px) {
+  .doc[data-mode="screen"] .badge {
+    display: none;
+  }
+}

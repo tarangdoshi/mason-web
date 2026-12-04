@@ -551,3 +551,95 @@ a.primary {
   margin: 0;
   color: #5d4f48;
 }
+
+/* ---------- Phone-first pass (CTO update, 1 Dec): 360–430 px, one-thumb use ---------- */
+
+.phoneTotals {
+  display: none;
+}
+
+@media (max-width: 430px) {
+  .builder {
+    gap: 12px;
+  }
+
+  .panel,
+  .totals {
+    padding: 14px 12px;
+    border-radius: 16px;
+  }
+
+  .panel h3,
+  .totals h3 {
+    font-size: 17px;
+  }
+
+  .componentRow {
+    gap: 8px;
+    padding: 10px;
+    border-radius: 14px;
+  }
+
+  .componentName strong {
+    font-size: 15px;
+    line-height: 1.3;
+  }
+
+  /* The full totals panel flows in place; the slim bar below is what stays in reach. */
+  .totals {
+    position: static;
+    box-shadow: none;
+  }
+
+  .phoneTotals {
+    position: sticky;
+    bottom: 0;
+    z-index: 3;
+    display: grid;
+    grid-template-columns: 1fr 1fr auto;
+    align-items: center;
+    gap: 8px;
+    margin: 0 -4px;
+    padding: 8px 10px calc(8px + env(safe-area-inset-bottom));
+    border: 1px solid var(--line);
+    border-radius: 16px 16px 0 0;
+    background: var(--surface);
+    box-shadow: 0 -6px 24px rgba(28, 28, 25, 0.1);
+  }
+
+  .phoneTotals[data-stale] strong {
+    color: var(--muted);
+    text-decoration: line-through;
+  }
+
+  .phoneTotals div {
+    display: grid;
+    min-width: 0;
+  }
+
+  .phoneTotals span {
+    font-size: 12px;
+    color: var(--muted);
+  }
+
+  .phoneTotals strong {
+    overflow: hidden;
+    font-size: 18px;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+
+  .phoneTotalsJump {
+    min-width: var(--tap);
+    min-height: var(--tap);
+    padding: 0 14px;
+    border: 0;
+    border-radius: 999px;
+    background: var(--accent);
+    font: inherit;
+    font-size: 14px;
+    font-weight: 700;
+    color: #fff;
+  }
+}
