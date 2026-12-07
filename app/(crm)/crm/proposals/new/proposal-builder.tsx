@@ -217,8 +217,8 @@ export default function ProposalBuilder({ isAdmin, initialZohoLeadId, today, sta
         if (save) void kv.set(PRICE_LIST_KEY, save).catch(() => undefined);
         setBundle(value);
         // Photos into the service worker's cache now, so Show family and the PDF have them with no signal.
-        void import("../../../../../lib/proposals/pdf").then(({ precachePhotos }) =>
-          precachePhotos(Object.values(value.content?.components ?? {}).map((component) => component?.photoUrl)));
+        // Every photo a card could pick (library or website photo, any grab-bar colour), in both crops.
+        void import("../../../../../lib/proposals/pdf").then(({ precachePhotos, offlinePhotoUrls }) => precachePhotos(offlinePhotoUrls(value.content)));
       })
       .catch(() => undefined);
     return () => {

@@ -5,7 +5,8 @@
    proposal load); after that the
    libraries are in memory and the fonts are embedded from the captured CSS, so generation needs no network. */
 
-import { photoSources, timeoutSignal } from "./photos";
+import { croppedUrl, PHONE_CROP, photoCandidates, photoSources, PORTRAIT_CROP, timeoutSignal } from "./photos";
+import type { ProposalContent } from "./document";
 
 type Modules = [typeof import("html-to-image"), typeof import("jspdf")];
 
@@ -130,6 +131,19 @@ const BLANK_PIXEL = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAAL
 
 /** Fetches every component photo once while online, so the service worker holds them for offline use (the JPEG
     the PDF uses and the WebP the page shows). Failures are ignored. */
+/** The crop URLs offline needs for this content: every candidate photo of every component, portrait and 16:9. */
+export function offlinePhotoUrls(content: ProposalContent | null | undefined): string[] {
+  const urls = new Set<string>();
+  for (const component of Object.values(content?.components ?? {})) {
+    const library = component?.photos ?? (component?.photoUrl ? [{ url: component.photoUrl, kind: "product" }] : []);
+    for (const photo of photoCandidates(library, component?.sitePhoto)) {
+      urls.add(croppedUrl(photo, PORTRAIT_CROP));
+      urls.add(croppedUrl(photo, PHONE_CROP));
+    }
+  }
+  return [...urls];
+}
+
 export async function precachePhotos(urls: (string | null | undefined)[]): Promise<void> {
   const wanted = new Set<string>();
   for (const url of urls) {

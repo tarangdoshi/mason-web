@@ -1,6 +1,7 @@
 import type { TemplateSeed } from "../../content/proposals/seed";
 import { CMO_PLACEHOLDER_PREFIX } from "./placeholders";
 import { proposalComponentName, PROPOSAL_COMPONENT_KEYS, type ProposalComponentKey } from "./components";
+import { choosePhoto, croppedUrl, PHONE_CROP, PORTRAIT_CROP, type LibraryPhoto, type SitePhoto } from "./photos";
 
 /* The customer-facing proposal document (3 A4 pages), built from the API's proposal view plus the Sanity copy.
    One pure builder feeds the customer page /p/[token], the staff "Show family" view and the browser PDF,
@@ -29,10 +30,15 @@ export type ProposalView = {
   status: string;
   totals: { essentialPaise: number | null; addonPaise: number | null };
   items: ProposalViewItem[];
+  /** The grab bars' finish, when the proposal records one (black, gold, rose_gold, silver): photos in that colour
+      come first. mason-api does not send it yet; until it does, any photo is used. */
+  grabBarColour?: string | null;
 };
 
 export type TemplateContent = TemplateSeed;
-export type ComponentContent = { benefitLine?: string | null; photoUrl?: string | null };
+/** A component's copy and photo sources: its componentLibrary photos, and the website package-item photo for the
+    same key. `photoUrl` is the older single-photo shape, read as one library product photo. */
+export type ComponentContent = { benefitLine?: string | null; photos?: LibraryPhoto[] | null; sitePhoto?: SitePhoto | null; photoUrl?: string | null };
 export type ProposalContent = { template: TemplateContent; components: Partial<Record<string, ComponentContent>> };
 
 export type DocItem = {
@@ -42,7 +48,11 @@ export type DocItem = {
   /** e.g. "1 short, 1 long"; null when no item carries a variant. */
   variants: string | null;
   benefit: string | null;
+  /** The chosen photo (lib/proposals/photos.ts) cropped portrait for A4 / tablet cards; null ⇒ the line icon. */
   photoUrl: string | null;
+  /** The same photo cropped 16:9 for phone cards (screen only; the PDF uses `photoUrl`). */
+  photoPhoneUrl: string | null;
+  photoAlt: string;
   complimentary: boolean;
 };
 
@@ -113,7 +123,15 @@ export function variantSummary(rows: Pick<ProposalViewItem, "qty" | "variant">[]
 }
 
 /** Recommended rows grouped per component (a component can appear once per variant), in approved order. */
-function group(rows: ProposalViewItem[], content: ProposalContent["components"], missing: Set<string>): DocItem[] {
+export function componentPhoto(library: ComponentContent | undefined, colour?: string | null) {
+  const photos = library?.photos ?? (library?.photoUrl ? [{ url: library.photoUrl, kind: "product" }] : []);
+  const chosen = choosePhoto(photos, library?.sitePhoto, colour);
+  return chosen
+    ? { photoUrl: croppedUrl(chosen, PORTRAIT_CROP), photoPhoneUrl: croppedUrl(chosen, PHONE_CROP), photoAlt: chosen.alt }
+    : { photoUrl: null, photoPhoneUrl: null, photoAlt: "" };
+}
+
+function group(rows: ProposalViewItem[], content: ProposalContent["components"], missing: Set<string>, colour?: string | null): DocItem[] {
   const byKey = new Map<string, ProposalViewItem[]>();
   for (const row of rows) byKey.set(row.component, [...(byKey.get(row.component) ?? []), row]);
   const ordered = [...byKey.keys()].sort((a, b) => PROPOSAL_COMPONENT_KEYS.indexOf(a as ProposalComponentKey) - PROPOSAL_COMPONENT_KEYS.indexOf(b as ProposalComponentKey));
@@ -128,7 +146,7 @@ function group(rows: ProposalViewItem[], content: ProposalContent["components"],
       qty: list.reduce((sum, row) => sum + row.qty, 0),
       variants: variantSummary(list),
       benefit,
-      photoUrl: library?.photoUrl ?? null,
+      ...componentPhoto(library, colour),
       complimentary: list.every((row) => row.complimentary)
     };
   });
@@ -138,8 +156,8 @@ export function buildProposalDoc(view: ProposalView, content: ProposalContent): 
   if (view.totals.essentialPaise === null) throw new Error("The proposal is not priced.");
   const recommended = view.items.filter((item) => item.state === "recommended" && proposalComponentName(item.component) !== null);
   const missing = new Set<string>();
-  const essentialAll = group(recommended.filter((item) => item.tier === "essential"), content.components, missing);
-  const addon = view.totals.addonPaise === null ? [] : group(recommended.filter((item) => item.tier === "addon"), content.components, missing);
+  const essentialAll = group(recommended.filter((item) => item.tier === "essential"), content.components, missing, view.grabBarColour);
+  const addon = view.totals.addonPaise === null ? [] : group(recommended.filter((item) => item.tier === "addon"), content.components, missing, view.grabBarColour);
   const essentialPrice = formatPrice(view.totals.essentialPaise);
   const addonPrice = view.totals.addonPaise === null || addon.length === 0 ? null : formatPrice(view.totals.addonPaise);
   const addonName = content.template.addonName?.trim() || "Safety Add-on";
@@ -200,6 +218,7 @@ export type StaffProposal = {
   essentialTotalPaise: number | null;
   addonTotalPaise: number | null;
   override?: { essentialPaise?: number; addonPaise?: number } | null;
+  grabBarColour?: string | null;
 };
 
 /** Mirrors mason-api `publicView`: priced lines pair positionally with the recommended items; override applied. */
@@ -222,7 +241,8 @@ export function viewFromStaffProposal(proposal: StaffProposal): ProposalView {
       essentialPaise: override?.essentialPaise ?? proposal.essentialTotalPaise,
       addonPaise: proposal.addonTotalPaise === null ? null : (override?.addonPaise ?? proposal.addonTotalPaise)
     },
-    items
+    items,
+    grabBarColour: proposal.grabBarColour ?? null
   };
 }
 

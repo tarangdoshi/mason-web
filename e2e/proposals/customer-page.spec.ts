@@ -64,6 +64,25 @@ test("customer page: three pages, approved copy, no customer data in title, neve
   await expect(page.getByTestId("proposal-page-3")).toContainText("What happens next");
 });
 
+test("photos: the library photo, else the website package-item photo, else the line icon; portrait card off phones", async ({ page }) => {
+  await page.goto(`/p/${GOLDEN}`);
+  // Seed stand-ins: the angled grab bar has a library photo AND a website photo (library wins); the vertical grab
+  // bars have only a website photo; everything else has neither (icon).
+  const angled = page.getByTestId("doc-item-photo-angled-grab-bar");
+  await expect(angled).toHaveAttribute("src", "/apple-icon.png");
+  await expect(angled).toHaveAttribute("alt", "L-shaped grab bar");
+  await expect(page.getByTestId("doc-item-photo-vertical-grab-bars")).toHaveAttribute("src", "/proposals-icon-512.png");
+  await expect(page.getByTestId("doc-item-two-way-lock").getByTestId("doc-item-icon-two-way-lock")).toBeVisible();
+  await expect(page.getByTestId("doc-item-two-way-lock").locator("img")).toHaveCount(0);
+  if ((page.viewportSize()?.width ?? 0) > 430) {
+    // Tablet: the A4 card, photo on the left. Scaled pages keep the 3:4 portrait shape.
+    const box = (await angled.boundingBox())!;
+    expect(box.height / box.width).toBeCloseTo(160 / 120, 1);
+    const name = (await page.getByTestId("doc-item-angled-grab-bar").locator("h3").boundingBox())!;
+    expect(name.x).toBeGreaterThan(box.x + box.width - 1);
+  }
+});
+
 test("complimentary items are marked, and a proposal without an add-on has one option", async ({ page }) => {
   await page.goto(`/p/${QUOTE_A}`);
   const essential = page.getByTestId("proposal-option-essential");

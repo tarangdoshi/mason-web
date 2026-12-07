@@ -2,6 +2,7 @@ import { defineArrayMember, defineField, defineType } from "sanity";
 import { PROPOSAL_COMPONENT_KEYS, proposalComponentName } from "../../lib/proposals/components";
 import { CMO_PLACEHOLDER_PREFIX, TEMPLATE_PLACEHOLDERS, unknownPlaceholders } from "../../lib/proposals/placeholders";
 import { imageField } from "./fields";
+import { dimensionsFromAssetRef } from "./image-guidance";
 
 export { CMO_PLACEHOLDER_PREFIX, TEMPLATE_PLACEHOLDERS, unknownPlaceholders };
 
@@ -12,6 +13,66 @@ export { CMO_PLACEHOLDER_PREFIX, TEMPLATE_PLACEHOLDERS, unknownPlaceholders };
 
 const nonEmpty = (label: string) => (value: unknown) =>
   typeof value === "string" && value.trim().length > 0 ? true : `${label} is required and cannot be empty.`;
+
+/** One component photo: the image, what it shows (the product, or the product installed), an optional finish
+    for grab bars, and the alt text read out to customers using a screen reader. */
+export const COMPONENT_PHOTO_COLOURS = [
+  { title: "Black", value: "black" },
+  { title: "Gold", value: "gold" },
+  { title: "Rose gold", value: "rose_gold" },
+  { title: "Silver", value: "silver" }
+] as const;
+
+/** The import script refuses smaller files too (scripts/proposals-import-photos.ts). */
+export const PHOTO_MIN_SHORT_SIDE = 600;
+
+const componentPhoto = {
+  type: "object",
+  name: "componentPhoto",
+  title: "Photo",
+  fields: [
+    defineField({
+      name: "image",
+      title: "Image",
+      type: "image",
+      options: { hotspot: true },
+      description: "At least 600 px on the short side. Set the focal point: cards crop it portrait (A4) and 16:9 (phones).",
+      validation: (rule) => [
+        rule.required(),
+        rule.custom((value) => {
+          const dimensions = dimensionsFromAssetRef(value);
+          return !dimensions || Math.min(dimensions.width, dimensions.height) >= PHOTO_MIN_SHORT_SIDE ? true : `At least ${PHOTO_MIN_SHORT_SIDE} px on the short side; this one is ${dimensions.width}×${dimensions.height} px.`;
+        })
+      ]
+    }),
+    defineField({
+      name: "kind",
+      title: "Shows",
+      type: "string",
+      options: { list: [{ title: "The product", value: "product" }, { title: "The product installed", value: "install" }], layout: "radio" },
+      initialValue: "product",
+      validation: (rule) => rule.required()
+    }),
+    defineField({
+      name: "colour",
+      title: "Finish (grab bars)",
+      type: "string",
+      options: { list: [...COMPONENT_PHOTO_COLOURS] },
+      description: "Only for products that come in finishes. Leave empty otherwise."
+    }),
+    defineField({ name: "alt", title: "Alt text", type: "string", description: "What the photo shows, for screen readers, e.g. “Black grab bar beside a shower”.", validation: (rule) => rule.required().max(120) }),
+    // Set by `pnpm proposals:import-photos` so a re-import skips files already here.
+    defineField({ name: "sha256", title: "File fingerprint", type: "string", readOnly: true, hidden: true })
+  ],
+  preview: {
+    select: { media: "image", kind: "kind", colour: "colour", alt: "alt" },
+    prepare: ({ media, kind, colour, alt }: { media?: unknown; kind?: string; colour?: string; alt?: string }) => ({
+      media: media as never,
+      title: alt || "Photo",
+      subtitle: [kind === "install" ? "Installed" : "Product", colour?.replace("_", " ")].filter(Boolean).join(" · ")
+    })
+  }
+};
 
 export const componentLibrary = defineType({
   name: "componentLibrary",
@@ -55,8 +116,9 @@ export const componentLibrary = defineType({
       name: "photos",
       title: "Photos",
       type: "array",
-      of: [defineArrayMember(imageField("photo", "Photo", "landscape"))],
-      validation: (rule) => rule.max(6)
+      description: "Shown on the proposal card (portrait on A4, 16:9 on phones). Product shots are used before install shots; when a proposal records a grab-bar colour, a photo in that colour comes first. Without any photo here, the website's package-item photo for this component is used, then a line icon.",
+      of: [defineArrayMember(componentPhoto)],
+      validation: (rule) => rule.max(12)
     }),
     imageField("icon", "Icon", "landscape", { description: "Small symbol shown beside the name; keep the symbol centred so it survives a square crop. A simple line icon on a light background works best." }),
     defineField({

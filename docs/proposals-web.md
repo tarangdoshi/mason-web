@@ -241,7 +241,7 @@ The field team uses phones, not tablets. Everything below is screen-only: the A4
   Accept. A proposal without an add-on has one price and one button.
 * **Staff screen at 360–430 px:** tighter panels and rows for one-thumb use, plus a slim sticky totals bar
   (Essential, + Add-on, "Next ↓"). It sits just before the full totals, so it scrolls away when they come into view.
-* **Icon placeholders:** a component with no published photo shows a line icon in Mason colours
+* **Icon placeholders:** a component with no photo (see "Photos" below) shows a line icon in Mason colours
   (`components/proposals/ComponentIcon.tsx`, 24×24, `currentColor`). These are placeholders until the CMO's SVG
   set arrives; swap the paths in that one file.
 * **Before the flag goes on (Studio):** the seed never overwrites a template that already exists, so set
@@ -251,6 +251,45 @@ The field team uses phones, not tablets. Everything below is screen-only: the A4
 * **Tests:** Playwright projects `phone-360` (Galaxy S8, phone spec only), `iphone-14`, `iphone-15` (Chromium device emulation) and `android-phone` (Pixel 7)
   run `phone.spec.ts` with the customer and staff specs. `webkit-iphone-15` runs the `@main` flows in real WebKit
   (run `pnpm exec playwright install webkit` once).
+
+## Photos (CTO decision, 7 Dec)
+
+**Which photo a card shows** (`lib/proposals/photos.ts` `choosePhoto`). The customer page, Show family, the PDF and
+the offline precache all use the same choice:
+1. **The component's own photos** (`componentLibrary.photos`). The customer page reads published photos; staff
+   preview reads drafts. When the proposal records a grab-bar colour (`grabBarColour`), a photo in that colour
+   comes first. Otherwise any photo is used, product shots before install shots.
+2. **Else the website's package-item photo** (`packageFeature.image`) for the same canonical key
+   (`packageFeature.key` = component key; never matched by display text). Today this fills 12 of the 14.
+3. **Else the line icon** (`components/proposals/ComponentIcon.tsx`), now also in the PDF.
+
+**Photo entries** in Studio are `{ image (hotspot), kind: product | install, colour?: black | gold | rose_gold |
+silver, alt }`, plus a hidden `sha256` set by the import script. An image under 600 px on its short side is
+flagged.
+
+**Card design** (approved 7 Dec proposal):
+* **A4 / PDF and tablet:** a portrait photo on the left (120×160, 12 px radius), then name, × qty and the
+  benefit line, on a #F0EDE8 card. Long proposals use the same card at 60×80 (compact density) so the 3 A4 pages
+  still hold everything.
+* **Phones:** the photo on top at 16:9.
+* **Crops:** Sanity crops around the editor's focal point, 240×320 for the portrait and 960×540 for 16:9. The PDF
+  only ever gets the portrait crop, even when it is made on a phone.
+
+**Offline:** the staff screen precaches every photo a card could pick, in both crops, for every component (any
+grab-bar colour). The service worker keeps up to 240 photo responses.
+
+**Import:** `pnpm proposals:import-photos <folder> [--apply]`.
+* **File names:** `<component-key>[_<colour>]_<product|install>_<nn>.jpg`.
+* **Dry run by default:** lists upload / skip / REJECT per file.
+* **Refused:** unknown keys or colours, unreadable JPEGs, and anything under 600 px on its short side.
+* **Skipped:** a file whose SHA-256 is already on the component, or earlier in the folder.
+* **`--apply`:** uploads the images and appends them to `drafts.componentLibrary-<key>`. The draft is created from
+  the published document when there is none. Nothing is published: review and publish in Studio.
+* **Credentials:** token from `~/.mason-private/sanity-editor-token` (never printed); project and dataset from
+  `.env.local`.
+
+**api gap:** mason-api does not record a grab-bar colour on proposals yet. Until it sends `grabBarColour` on the
+public and staff views, cards use any photo (product first).
 
 ## Gaps for the api lane (please pick up in docs/proposals.md)
 
