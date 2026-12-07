@@ -12,7 +12,7 @@ type ImageValue = {
   asset?: { _ref?: string };
 };
 
-function dimensionsFromAssetRef(value: unknown) {
+export function dimensionsFromAssetRef(value: unknown) {
   const ref = (value as ImageValue | undefined)?.asset?._ref;
   const match = ref?.match(/-(\d+)x(\d+)-[^-]+$/);
   return match ? { width: Number(match[1]), height: Number(match[2]) } : null;

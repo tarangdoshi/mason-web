@@ -17,7 +17,7 @@ const OURS = [SHELL, DATA, OPEN];
 const BUILDER = "/crm/proposals/new";
 const BUNDLE = "/crm/proposals/offline-bundle";
 const PRECACHE = ["/proposals.webmanifest", "/proposals-icon-192.png", "/proposals-icon-512.png"];
-const MAX_PHOTOS = 80;
+const MAX_PHOTOS = 280; // worst case: 14 components × 5 candidates (no colour + 4 grab-bar colours) × 2 crops × 2 formats
 
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(SHELL).then((cache) => cache.addAll(PRECACHE)).catch(() => undefined).then(() => self.skipWaiting()));
@@ -106,6 +106,12 @@ self.addEventListener("fetch", (event) => {
     if (url.hostname === "cdn.sanity.io" || (sameOrigin && !url.pathname.startsWith("/_next/image"))) {
       event.respondWith(cacheFirst(request, DATA, MAX_PHOTOS).catch(() => fetch(request)));
     }
+    return;
+  }
+  // Website package-item photos still on their bundled file (imageWithAlt.fallbackSrc, e.g. /images/packages/…):
+  // precachePhotos and inlinePhotos fetch() them, which has no "image" destination, so match them by extension.
+  if (sameOrigin && !url.pathname.startsWith("/_next/") && /\.(jpe?g|png|webp|avif)$/i.test(url.pathname)) {
+    event.respondWith(cacheFirst(request, DATA, MAX_PHOTOS).catch(() => fetch(request)));
     return;
   }
   if (request.mode !== "navigate" || !sameOrigin) return;

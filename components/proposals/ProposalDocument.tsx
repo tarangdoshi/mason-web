@@ -49,22 +49,34 @@ function Header({ right, large }: { right: string; large?: boolean }) {
   );
 }
 
-/** WebP where the browser declares it, JPEG otherwise (old Safari); the <picture> adds no box of its own. */
-function ItemPhoto({ url }: { url: string }) {
-  const { webp, jpeg } = photoSources(url);
-  const img = <img className={styles.itemPhoto} src={jpeg} alt="" crossOrigin="anonymous" />;
-  if (!webp) return img;
+/** WebP where the browser declares it, JPEG otherwise (old Safari); the <picture> adds no box of its own.
+    Screen: the 16:9 crop on phones (≤ 430 px), the portrait crop otherwise. A4 (the PDF): the portrait crop only,
+    so a PDF made on a phone still has the A4 card. */
+function ItemPhoto({ item, mode }: { item: DocItem; mode: "screen" | "a4" }) {
+  const portrait = photoSources(item.photoUrl!);
+  const phone = mode === "screen" && item.photoPhoneUrl ? photoSources(item.photoPhoneUrl) : null;
   return (
     <picture style={{ display: "contents" }}>
-      <source type="image/webp" srcSet={webp} />
-      {img}
+      {phone?.webp ? <source media={PHONE_MEDIA} type="image/webp" srcSet={phone.webp} /> : null}
+      {phone ? <source media={PHONE_MEDIA} srcSet={phone.jpeg} /> : null}
+      {portrait.webp ? <source type="image/webp" srcSet={portrait.webp} /> : null}
+      <img className={styles.itemPhoto} src={portrait.jpeg} alt={item.photoAlt} crossOrigin="anonymous" data-testid={`doc-item-photo-${item.key}`} />
     </picture>
   );
 }
 
-function ItemCards({ items, showQty }: { items: DocItem[]; showQty: "always" | "many" }) {
+const PHONE_MEDIA = "(max-width: 430px)";
+/** Page 3 holds two rows of compact add-on cards; more than this uses the smaller "many" card. */
+const ADDON_CARDS_PER_TWO_ROWS = 4;
+
+function ItemCards({ items, showQty, mode }: { items: DocItem[]; showQty: "always" | "many"; mode: "screen" | "a4" }) {
   return (
-    <div className={styles.itemGrid} data-compact={showQty === "many" ? "" : undefined}>
+    <div
+      className={styles.itemGrid}
+      data-compact={showQty === "many" ? "" : undefined}
+      // Five or six add-ons: page 3 needs a third row of cards, so its cards are smaller still (A4 and tablet only).
+      data-many={showQty === "many" && items.length > ADDON_CARDS_PER_TWO_ROWS ? "" : undefined}
+    >
       {items.map((item, index) => (
         <article
           key={item.key}
@@ -73,9 +85,9 @@ function ItemCards({ items, showQty }: { items: DocItem[]; showQty: "always" | "
           data-testid={`doc-item-${item.key}`}
         >
           {item.photoUrl ? (
-            <ItemPhoto url={item.photoUrl} />
+            <ItemPhoto item={item} mode={mode} />
           ) : (
-            // No published photo: a line icon in Mason colours (screen only; the A4 PDF layout is unchanged).
+            // No photo in the library or on the website: a line icon in Mason colours (page, Show family and PDF).
             <span className={styles.itemIcon} data-testid={`doc-item-icon-${item.key}`}>
               <ComponentIcon componentKey={item.key} />
             </span>
@@ -222,7 +234,7 @@ export default function ProposalDocument({ doc, mode = "screen", chosen = null, 
             {copy.essentialPage.priceSuffix ? <p className={styles.priceSuffix}>{copy.essentialPage.priceSuffix}</p> : null}
           </div>
         </div>
-        <ItemCards items={[...doc.essential, ...doc.complimentary]} showQty="always" />
+        <ItemCards items={[...doc.essential, ...doc.complimentary]} showQty="always" mode={mode} />
         {copy.essentialPage.included.length ? (
           <div className={styles.panel}>
             <h3 className={styles.panelTitle}>{copy.essentialPage.includedHeading}</h3>
@@ -247,7 +259,7 @@ export default function ProposalDocument({ doc, mode = "screen", chosen = null, 
             <p className={styles.eyebrow} data-part="">{copy.addonPage.eyebrow}</p>
             <h2 className={styles.partTitle}>{copy.addonPage.title}</h2>
             <p className={styles.partIntro} data-wide="">{copy.addonPage.intro}</p>
-            <ItemCards items={doc.addon} showQty="many" />
+            <ItemCards items={doc.addon} showQty="many" mode={mode} />
             <div className={styles.priceStrip}>
               <div>
                 <p className={styles.stripLabel}>{copy.addonPage.priceStripEssentialLabel}</p>

@@ -64,6 +64,25 @@ test("customer page: three pages, approved copy, no customer data in title, neve
   await expect(page.getByTestId("proposal-page-3")).toContainText("What happens next");
 });
 
+test("photos: the library photo, else the website package-item photo, else the line icon; portrait card off phones", async ({ page }) => {
+  await page.goto(`/p/${GOLDEN}`);
+  // Seed stand-ins: the angled grab bar has a library photo AND a website photo (library wins); the vertical grab
+  // bars have only a website photo; everything else has neither (icon).
+  const angled = page.getByTestId("doc-item-photo-angled-grab-bar");
+  await expect(angled).toHaveAttribute("src", "/apple-icon.png");
+  await expect(angled).toHaveAttribute("alt", "L-shaped grab bar");
+  await expect(page.getByTestId("doc-item-photo-vertical-grab-bars")).toHaveAttribute("src", "/images/packages/goa-essential-after.jpg");
+  await expect(page.getByTestId("doc-item-two-way-lock").getByTestId("doc-item-icon-two-way-lock")).toBeVisible();
+  await expect(page.getByTestId("doc-item-two-way-lock").locator("img")).toHaveCount(0);
+  if ((page.viewportSize()?.width ?? 0) > 430) {
+    // Tablet: the A4 card, photo on the left. Scaled pages keep the 3:4 portrait shape.
+    const box = (await angled.boundingBox())!;
+    expect(box.height / box.width).toBeCloseTo(160 / 120, 1);
+    const name = (await page.getByTestId("doc-item-angled-grab-bar").locator("h3").boundingBox())!;
+    expect(name.x).toBeGreaterThan(box.x + box.width - 1);
+  }
+});
+
 test("complimentary items are marked, and a proposal without an add-on has one option", async ({ page }) => {
   await page.goto(`/p/${QUOTE_A}`);
   const essential = page.getByTestId("proposal-option-essential");
@@ -96,6 +115,32 @@ test("the longest proposal still fits three A4 pages, disclaimer included", asyn
   }
   await expect(page.getByTestId("proposal-disclaimer")).toBeVisible();
   await expect(page.getByTestId("proposal-option-essential")).toContainText("Reinforced fixture support");
+});
+
+test("the largest regular-density proposal (photo cards at 120×160) and six add-ons (compact) still fit three A4 pages", async ({ page }) => {
+  await page.goto("/p/RegularMaxExample00000");
+  await expect(page.getByTestId("proposal-document")).toHaveAttribute("data-density", "regular");
+  await expect(page.getByTestId("doc-item-photo-angled-grab-bar")).toBeVisible();
+  if (page.viewportSize()!.width >= 834) {
+    const photo = await page.getByTestId("doc-item-photo-angled-grab-bar").evaluate((element) => `${Math.round(element.getBoundingClientRect().width)}x${Math.round(element.getBoundingClientRect().height)}`);
+    expect(photo).toBe("120x160");
+    for (const n of [1, 2, 3]) {
+      const height = await page.getByTestId(`proposal-page-${n}`).evaluate((element) => element.scrollHeight);
+      expect(height, `page ${n}`).toBe(1123);
+    }
+  }
+  await expect(page.getByTestId("proposal-disclaimer")).toBeVisible();
+
+  // Three or more add-ons switch to compact cards; six still fit page 3.
+  await page.goto("/p/SixAddonsExample000000");
+  await expect(page.getByTestId("proposal-document")).toHaveAttribute("data-density", "compact");
+  if (page.viewportSize()!.width >= 834) {
+    for (const n of [1, 2, 3]) {
+      const height = await page.getByTestId(`proposal-page-${n}`).evaluate((element) => element.scrollHeight);
+      expect(height, `six add-ons, page ${n}`).toBe(1123);
+    }
+  }
+  await expect(page.getByTestId("proposal-option-addon")).toContainText("Reinforced fixture support");
 });
 
 test("unknown, malformed and flag-off tokens are a plain 404", async ({ page }) => {

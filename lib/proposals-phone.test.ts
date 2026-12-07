@@ -42,11 +42,10 @@ test("customer page: Choose this option only logs option_chosen and thanks the c
   assert.doesNotMatch(page, /accept\w*\s*\(|\/accept|import[^\n]*accept/i, "the customer page never accepts: staff confirm");
 });
 
-test("icon placeholders: every approved component has its own line icon; hidden in the A4 (PDF) layout", () => {
+test("icon placeholders: every approved component has its own line icon, drawn in currentColor", () => {
   const icons = read("components/proposals/ComponentIcon.tsx");
   for (const key of PROPOSAL_COMPONENT_KEYS) assert.ok(icons.includes(`"${key}": (`), `icon for ${key}`);
   assert.match(icons, /stroke="currentColor"/);
-  assert.match(read("components/proposals/proposal-document.module.css"), /\.doc\[data-mode="a4"\] \.itemIcon \{\s*display: none;/);
 });
 
 test("Lost: the CTO's seven reasons; only Other needs a note", () => {

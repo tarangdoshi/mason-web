@@ -14,6 +14,8 @@
     "start": "next start -p 3000",
     "sanity:seed": "tsx scripts/seed-sanity.ts",
     "proposals:seed": "tsx scripts/seed-proposals.ts",
+    "proposals:import-photos": "tsx scripts/proposals-import-photos.ts",
+    "proposals:prepare-photos": "tsx scripts/proposals-prepare-photos.ts",
     "test:e2e:proposals": "playwright test --config e2e/proposals/playwright.config.ts",
     "verify:homepage-nav": "node --import tsx scripts/verify-homepage-nav.ts",
     "compare:trust": "AEGIS_HOMEPAGE_VARIANT=trust AEGIS_DIST_DIR=.next-trust next dev -p 3000",

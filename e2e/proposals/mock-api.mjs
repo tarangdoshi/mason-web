@@ -88,7 +88,21 @@ const publicViews = {
     row("anti-slip-mat-post-shower", "essential"), row("raised-toilet-seat", "essential"), row("corner-safety", "essential"),
     row("total-support-solution", "essential"), row("drainage-solution", "essential", 4, null, true), row("slippers-one", "essential", 1, null, true),
     row("shower-stool", "addon"), row("two-way-lock", "addon"), row("emergency-key-box", "addon")
-  ], 3_499_900, 4_199_900)
+  ], 3_499_900, 4_199_900),
+  // The largest proposal that still uses the regular density (6 essential cards, 2 add-on cards), every card with
+  // a photo or icon at 120×160: the three A4 pages must still hold it.
+  RegularMaxExample00000: view("Mrs Example", [
+    row("vertical-grab-bars", "essential", 2, "Short"), row("vertical-grab-bars", "essential", 1, "Long"), row("angled-grab-bar", "essential", 1, "Left hand"),
+    row("folding-bar", "essential"), row("anti-slip-coating", "essential"), row("raised-toilet-seat", "essential"), row("corner-safety", "essential", 4),
+    row("shower-stool", "addon"), row("two-way-lock", "addon")
+  ], 2_599_900, 3_299_900),
+  // One add-on card more per row than regular holds: compact, and page 3 must still fit with 6 add-ons.
+  SixAddonsExample000000: view("Mr Example", [
+    row("vertical-grab-bars", "essential", 2, "Short"), row("angled-grab-bar", "essential"), row("folding-bar", "essential"),
+    row("anti-slip-coating", "essential"), row("raised-toilet-seat", "essential"), row("corner-safety", "essential"),
+    row("shower-stool", "addon"), row("two-way-lock", "addon"), row("emergency-key-box", "addon"),
+    row("anti-slip-mat-shower", "addon"), row("anti-slip-mat-post-shower", "addon"), row("total-support-solution", "addon")
+  ], 2_599_900, 3_299_900)
 };
 
 const send = (res, status, body) => { res.writeHead(status, { "content-type": "application/json" }); res.end(JSON.stringify(body)); };

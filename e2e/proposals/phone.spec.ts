@@ -170,13 +170,15 @@ test("@main staff → customer on a phone: build, price, Show family, share, ope
   await page.getByTestId("family-close").click();
   // The A4 copy the PDF is made from exists only while the PDF renders: record what it shows the moment it mounts.
   await page.evaluate(() => {
-    const w = window as unknown as { __a4?: { icons: number; chips: string; title: string } };
+    const w = window as unknown as { __a4?: { icons: number; phoneSources: number; photo: string; chips: string; title: string } };
     const record = () => {
       const doc = document.querySelector<HTMLElement>('[data-testid="pdf-document"]');
       if (!doc || w.__a4) return;
       const visible = (el: Element) => getComputedStyle(el).display !== "none";
       w.__a4 = {
         icons: [...doc.querySelectorAll("[data-testid^=doc-item-icon-]")].filter(visible).length,
+        phoneSources: doc.querySelectorAll("picture source[media]").length,
+        photo: (() => { const img = doc.querySelector<HTMLElement>("[data-testid^=doc-item-photo-]"); return img ? `${img.getBoundingClientRect().width}x${img.getBoundingClientRect().height}` : ""; })(),
         chips: getComputedStyle(doc.querySelector('[data-testid="pdf-trust-chips"]')!).display,
         title: doc.querySelector<HTMLElement>('[data-testid="pdf-title"]')!.innerText.trim()
       };
@@ -186,9 +188,12 @@ test("@main staff → customer on a phone: build, price, Show family, share, ope
   await page.getByTestId("share-start").click();
   await page.getByTestId("share-confirm-yes").click();
   await expect(page.getByTestId("share-ready")).toBeVisible({ timeout: 30_000 });
-  // The A4 layout is unchanged on a phone: no icons, no chips, the full title.
-  const a4 = await page.evaluate(() => (window as unknown as { __a4?: unknown }).__a4);
-  expect(a4).toEqual({ icons: 0, chips: "none", title: "Steadier support, right where you need it" });
+  // Made on a phone, the PDF still has the A4 cards: portrait photos (never the phone crop), icons where no photo
+  // exists, no phone chips, the full title.
+  const a4 = await page.evaluate(() => (window as unknown as { __a4?: Record<string, unknown> }).__a4);
+  expect(a4).toMatchObject({ phoneSources: 0, chips: "none", title: "Steadier support, right where you need it" });
+  expect(a4!.icons as number).toBeGreaterThan(0);
+  expect(["120x160", "60x80"]).toContain(a4!.photo);
   const link = await page.getByTestId("share-link").inputValue();
   expect(link).toMatch(/\/p\/[A-Za-z0-9_-]+$/);
 
