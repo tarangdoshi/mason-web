@@ -17,7 +17,7 @@ const OURS = [SHELL, DATA, OPEN];
 const BUILDER = "/crm/proposals/new";
 const BUNDLE = "/crm/proposals/offline-bundle";
 const PRECACHE = ["/proposals.webmanifest", "/proposals-icon-192.png", "/proposals-icon-512.png"];
-const MAX_PHOTOS = 240; // every candidate photo (library or website, any grab-bar colour) in 2 crops × 2 formats
+const MAX_PHOTOS = 280; // worst case: 14 components × 5 candidates (no colour + 4 grab-bar colours) × 2 crops × 2 formats
 
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(SHELL).then((cache) => cache.addAll(PRECACHE)).catch(() => undefined).then(() => self.skipWaiting()));

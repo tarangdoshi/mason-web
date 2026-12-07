@@ -692,6 +692,31 @@
   padding: 14px 20px 16px;
 }
 
+/* Five or six add-ons (always compact): a third row on page 3, so the same card at 42×56 with tighter padding.
+   A4/PDF always; on screens only above phone width (phones stack the cards with a 16:9 photo). */
+.doc[data-mode="a4"] .itemGrid[data-many] .itemCard {
+  gap: 10px;
+  padding: 6px;
+}
+.doc[data-mode="a4"] .itemGrid[data-many] .itemPhoto,
+.doc[data-mode="a4"] .itemGrid[data-many] .itemIcon {
+  width: 42px;
+  height: 56px;
+  border-radius: 8px;
+}
+@media (min-width: 431px) {
+  .doc[data-mode="screen"] .itemGrid[data-many] .itemCard {
+    gap: 10px;
+    padding: 6px;
+  }
+  .doc[data-mode="screen"] .itemGrid[data-many] .itemPhoto,
+  .doc[data-mode="screen"] .itemGrid[data-many] .itemIcon {
+    width: 42px;
+    height: 56px;
+    border-radius: 8px;
+  }
+}
+
 /* ---------- Screen sizes (never applied to mode "a4", which the PDF uses) ---------- */
 
 /* Small tablets / large phones in landscape: keep A4, scaled to fit. */

@@ -30,7 +30,7 @@ export function timeoutSignal(ms: number): AbortSignal {
 }
 
 /* ---------- Which photo a component shows (CTO decision, 7 Dec) ----------
-   1. its proposal componentLibrary photo (published; staff preview reads drafts) — the grab-bar colour of the
+   1. its proposal componentLibrary photo (published only, staff preview included) — the grab-bar colour of the
       proposal first when one is set, product shots before install shots;
    2. else the website's package-item (packageFeature) photo for the same canonical component key;
    3. else the line icon (components/proposals/ComponentIcon.tsx).
@@ -87,17 +87,4 @@ export function croppedUrl(photo: { url: string; hotspot?: Hotspot }, size: { w:
     parsed.searchParams.set("fp-y", photo.hotspot.y.toFixed(3));
   }
   return parsed.toString();
-}
-
-/** All URLs (both crops, WebP and JPEG) the page and the PDF may request for these photos. */
-export function photoRequestUrls(photos: { url: string; hotspot?: Hotspot }[]): string[] {
-  const urls = new Set<string>();
-  for (const photo of photos) {
-    for (const size of [PORTRAIT_CROP, PHONE_CROP]) {
-      const { webp, jpeg } = photoSources(croppedUrl(photo, size));
-      urls.add(jpeg);
-      if (webp) urls.add(webp);
-    }
-  }
-  return [...urls];
 }

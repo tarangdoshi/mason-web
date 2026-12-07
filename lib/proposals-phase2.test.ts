@@ -58,6 +58,8 @@ test("quote B builds the approved document: grouped variants, add-on without pri
   assert.equal(cardBody(doc.essential[0]), "1 short and 1 long. Support at key standing and movement points.");
   assert.equal(doc.disclaimer, APPROVED_DISCLAIMER);
   assert.equal(documentDensity(doc), "regular");
+  // The 7 Dec 120×160 cards: page 3 holds one row of 2 add-on cards at the regular size; a third goes compact.
+  assert.equal(documentDensity({ ...doc, addon: [doc.addon[0], doc.addon[1], doc.addon[0]] }), "compact");
   // Declined and already-present items never reach the customer.
   assert.ok(!JSON.stringify(doc).includes("Raised Toilet Seat"));
   assert.ok(!JSON.stringify(doc).includes("Flip-up Toilet support bar"));

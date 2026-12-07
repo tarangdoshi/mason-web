@@ -66,10 +66,17 @@ function ItemPhoto({ item, mode }: { item: DocItem; mode: "screen" | "a4" }) {
 }
 
 const PHONE_MEDIA = "(max-width: 430px)";
+/** Page 3 holds two rows of compact add-on cards; more than this uses the smaller "many" card. */
+const ADDON_CARDS_PER_TWO_ROWS = 4;
 
 function ItemCards({ items, showQty, mode }: { items: DocItem[]; showQty: "always" | "many"; mode: "screen" | "a4" }) {
   return (
-    <div className={styles.itemGrid} data-compact={showQty === "many" ? "" : undefined}>
+    <div
+      className={styles.itemGrid}
+      data-compact={showQty === "many" ? "" : undefined}
+      // Five or six add-ons: page 3 needs a third row of cards, so its cards are smaller still (A4 and tablet only).
+      data-many={showQty === "many" && items.length > ADDON_CARDS_PER_TWO_ROWS ? "" : undefined}
+    >
       {items.map((item, index) => (
         <article
           key={item.key}

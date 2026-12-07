@@ -5,18 +5,29 @@ import type { ComponentContent, ProposalContent, TemplateContent } from "./docum
 import type { LibraryPhoto, SitePhoto } from "./photos";
 
 /* Proposal copy from Sanity. Customer pages read PUBLISHED documents only; staff preview ("Show family", share PDF)
-   reads drafts over published, so a template still in review can be checked before it goes live. */
+   reads draft COPY over published, so a template still in review can be checked before it goes live. Photos are
+   always PUBLISHED, preview included: the import script writes photos to drafts, and an unreviewed photo must
+   never reach a family's screen or PDF (CTO, 7 Dec: "published proposal componentLibrary photo"). */
 
 export const TEMPLATE_VERSION = "v1";
 
 const TEMPLATE_QUERY = `*[_type == "proposalTemplate" && version == $version][0]`;
-// Photos: the component's own (componentLibrary) and, as the fallback, the website package item with the same
-// canonical key (packageFeature.key), never matched by display text.
-const COMPONENTS_QUERY = `*[_type == "componentLibrary" && defined(key)]{
-  key, benefitLine,
-  "photos": photos[defined(image.asset)]{ "url": image.asset->url, colour, kind, alt, "hotspot": image.hotspot{ x, y } }
+// Copy (draft over published in preview).
+const COMPONENTS_QUERY = `*[_type == "componentLibrary" && defined(key)]{ key, benefitLine }`;
+// Photos (published only): the component's own (componentLibrary) and, as the fallback, the website package item
+// with the same canonical key (packageFeature.key), never matched by display text. A website item still on its
+// bundled photo (imageWithAlt.fallbackSrc, a same-origin path) counts too, as the website itself shows it. Old
+// photo entries (an image at the top level, before 7 Dec) are read as product shots.
+const COMPONENT_PHOTOS_QUERY = `*[_type == "componentLibrary" && defined(key)]{
+  key,
+  "photos": photos[defined(image.asset) || defined(asset)]{
+    "url": coalesce(image.asset->url, asset->url), colour, "kind": coalesce(kind, "product"), alt,
+    "hotspot": coalesce(image.hotspot, hotspot){ x, y }
+  }
 }`;
-const SITE_PHOTOS_QUERY = `*[_type == "packageFeature" && defined(key) && defined(image.asset)]{ key, "url": image.asset->url, "alt": image.alt, "hotspot": image.hotspot{ x, y } }`;
+const SITE_PHOTOS_QUERY = `*[_type == "packageFeature" && defined(key) && (defined(image.asset) || defined(image.fallbackSrc))]{
+  key, "url": coalesce(image.asset->url, image.fallbackSrc), "alt": image.alt, "hotspot": image.hotspot{ x, y }
+}`;
 
 /** Playwright only: the bundled approved copy instead of Sanity. Ignored in production builds. */
 function seedContent(): ProposalContent {
@@ -40,13 +51,26 @@ export async function loadProposalContent({ preview }: { preview: boolean }): Pr
   const token = preview ? process.env.SANITY_API_READ_TOKEN : undefined;
   if (preview && !token) throw new Error("SANITY_API_READ_TOKEN is required for proposal preview.");
   const client = createSanityClient({ preview, token });
-  const [template, components, sitePhotos] = await Promise.all([
+  const photoClient = preview ? client.withConfig({ perspective: "published" }) : client;
+  const [template, copy, photos, sitePhotos] = await Promise.all([
     client.fetch<TemplateContent | null>(TEMPLATE_QUERY, { version: TEMPLATE_VERSION }, { cache: "no-store" }),
-    client.fetch<({ key: string; benefitLine?: string | null; photos?: LibraryPhoto[] | null })[]>(COMPONENTS_QUERY, {}, { cache: "no-store" }),
-    client.fetch<({ key: string } & SitePhoto)[]>(SITE_PHOTOS_QUERY, {}, { cache: "no-store" })
+    client.fetch<{ key: string; benefitLine?: string | null }[]>(COMPONENTS_QUERY, {}, { cache: "no-store" }),
+    photoClient.fetch<{ key: string; photos?: LibraryPhoto[] | null }[]>(COMPONENT_PHOTOS_QUERY, {}, { cache: "no-store" }),
+    photoClient.fetch<({ key: string } & SitePhoto)[]>(SITE_PHOTOS_QUERY, {}, { cache: "no-store" })
   ]);
   if (!template) return null;
-  return { template, components: componentsFrom(components, sitePhotos) };
+  return { template, components: componentsFrom(withPublishedPhotos(copy, photos), sitePhotos) };
+}
+
+/** The (possibly draft) library copy with each component's PUBLISHED photos; a draft's own photos are dropped. */
+export function withPublishedPhotos(
+  copy: { key: string; benefitLine?: string | null }[],
+  published: { key: string; photos?: LibraryPhoto[] | null }[]
+): { key: string; benefitLine?: string | null; photos: LibraryPhoto[] }[] {
+  const photosByKey = new Map(published.map((item) => [item.key, item.photos ?? []]));
+  const out = copy.map((item) => ({ key: item.key, benefitLine: item.benefitLine ?? null, photos: photosByKey.get(item.key) ?? [] }));
+  for (const [key, photos] of photosByKey) if (!out.some((item) => item.key === key)) out.push({ key, benefitLine: null, photos });
+  return out;
 }
 
 /** Per canonical key: the library copy and photos, plus the website photo for the same key. Sizing happens when the

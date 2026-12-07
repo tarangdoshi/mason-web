@@ -256,37 +256,68 @@ The field team uses phones, not tablets. Everything below is screen-only: the A4
 
 **Which photo a card shows** (`lib/proposals/photos.ts` `choosePhoto`). The customer page, Show family, the PDF and
 the offline precache all use the same choice:
-1. **The component's own photos** (`componentLibrary.photos`). The customer page reads published photos; staff
-   preview reads drafts. When the proposal records a grab-bar colour (`grabBarColour`), a photo in that colour
+1. **The component's own photos** (`componentLibrary.photos`), **published only**, staff preview included: Show
+   family, share and the offline bundle read draft *copy* but published *photos*, so a photo the import script put
+   on a draft never reaches a family until the CTO publishes it. Old entries (an image at the top level) count as
+   product shots. When the proposal records a grab-bar colour (`grabBarColour`), a photo in that colour
    comes first. Otherwise any photo is used, product shots before install shots.
 2. **Else the website's package-item photo** (`packageFeature.image`) for the same canonical key
-   (`packageFeature.key` = component key; never matched by display text). Today this fills 12 of the 14.
+   (`packageFeature.key` = component key; never matched by display text). An item still on its bundled website
+   photo (`image.fallbackSrc`, a same-origin path) counts, as it does on the website.
 3. **Else the line icon** (`components/proposals/ComponentIcon.tsx`), now also in the PDF.
 
 **Photo entries** in Studio are `{ image (hotspot), kind: product | install, colour?: black | gold | rose_gold |
-silver, alt }`, plus a hidden `sha256` set by the import script. An image under 600 px on its short side is
-flagged.
+silver, alt }`, plus a hidden `sha256` set by the import script. An image under 300 px on its short side is
+flagged (CTO, 7 Dec: some catalogue crops are 317–480 px).
 
 **Card design** (approved 7 Dec proposal):
 * **A4 / PDF and tablet:** a portrait photo on the left (120×160, 12 px radius), then name, × qty and the
-  benefit line, on a #F0EDE8 card. Long proposals use the same card at 60×80 (compact density) so the 3 A4 pages
-  still hold everything.
+  benefit line, on a #F0EDE8 card. At that size page 2 holds 6 essential cards and page 3 holds 2 add-on cards
+  (one row beside the panels, price strip and disclaimer). Above either, or above 9 lines in an option, the
+  document uses the same card at 60×80 (compact density) so the 3 A4 pages still hold everything. Compact page 3
+  holds 4 add-on cards; with 5 or 6 they are 42×56 with tighter padding (A4 and tablets; phones keep 16:9). Checked
+  by the Playwright fit test (6 + 2 regular; 6 + 6 compact). **CTO to confirm** the compact sizes.
 * **Phones:** the photo on top at 16:9.
 * **Crops:** Sanity crops around the editor's focal point, 240×320 for the portrait and 960×540 for 16:9. The PDF
   only ever gets the portrait crop, even when it is made on a phone.
 
 **Offline:** the staff screen precaches every photo a card could pick, in both crops, for every component (any
-grab-bar colour). The service worker keeps up to 240 photo responses.
+grab-bar colour). The service worker keeps up to 280 photo responses (14 components × 5 candidates × 2 crops × 2
+formats, the worst case).
 
 **Import:** `pnpm proposals:import-photos <folder> [--apply]`.
 * **File names:** `<component-key>[_<colour>]_<product|install>_<nn>.jpg`.
 * **Dry run by default:** lists upload / skip / REJECT per file.
-* **Refused:** unknown keys or colours, unreadable JPEGs, and anything under 600 px on its short side.
+* **Refused:** unknown keys or colours, unreadable JPEGs, and anything under 300 px on its short side.
 * **Skipped:** a file whose SHA-256 is already on the component, or earlier in the folder.
-* **`--apply`:** uploads the images and appends them to `drafts.componentLibrary-<key>`. The draft is created from
-  the published document when there is none. Nothing is published: review and publish in Studio.
+* **Also refused:** a key with no componentLibrary document (found by `key`, whatever its id). A warning when a
+  component would pass Studio's limit of 12 photos.
+* **Aliases:** `vertical-grab-bar-short` / `-long` (the 7 Dec proposal's names) map to `vertical-grab-bars` until the
+  api lane adds split Long/Short components.
+* **`--apply`:** finds the component's document first (nothing is uploaded for a missing one), uploads the images
+  and appends them to that document's draft. The draft is created from the published document with
+  `createIfNotExists` (a draft opened in Studio meanwhile is kept). Nothing is published: the CTO publishes in Studio.
 * **Credentials:** token from `~/.mason-private/sanity-editor-token` (never printed); project and dataset from
   `.env.local`.
+
+**Preparing the founder's Drive photos:** `pnpm proposals:prepare-photos <source> <out>`.
+* **Mapping:** by file-name prefix (Folding_SupportBar → folding-bar, LShaped_GrabBar → angled-grab-bar,
+  Post_Shower_Mat → anti-slip-mat-post-shower, Shower_Anti-Slip_Mat → anti-slip-mat-shower, Raised_Toilet_Seat →
+  raised-toilet-seat, Shower_Stool → shower-stool, Reinforced_Fixture_Support → total-support-solution, Bathroom
+  Slippers → slippers-one, Edge_Proofing → corner-safety, Drain_Clear → drainage-solution).
+* **Skipped:** DNU*, IMG_*, *About*, and anything unmapped. Files in sub-folders (`from-catalogue/`, `from-proposal/`)
+  are already named canonically.
+* **Source order (lead photo):** `from-catalogue/` → `from-proposal/` → the Drive files. Numbering follows it, and
+  `<out>/photos/.import-order` makes the import append in that order. Within one colour and kind, the first photo
+  appended leads.
+* **Kind and colour:** "install"/"installed"/"fitted" in the name gives an install shot, otherwise product. A
+  colour word in the name is kept.
+* **Conversion:** HEIC is decoded with macOS `sips`. Every photo is re-encoded with sharp as JPEG with the long
+  side ≤ 2000 px, and EXIF/GPS are dropped.
+* **Output:** `<out>/photos/` holds canonically named files. `<out>/contact-sheet.html` shows one thumbnail per
+  file in import order, with its component, kind, colour, pixel size and import status, plus the skipped list.
+* **Order:** the founder approves the sheet, then `pnpm proposals:import-photos <out>/photos` (dry run), then
+  `--apply`.
 
 **api gap:** mason-api does not record a grab-bar colour on proposals yet. Until it sends `grabBarColour` on the
 public and staff views, cards use any photo (product first).

@@ -24,7 +24,7 @@ export const COMPONENT_PHOTO_COLOURS = [
 ] as const;
 
 /** The import script refuses smaller files too (scripts/proposals-import-photos.ts). */
-export const PHOTO_MIN_SHORT_SIDE = 600;
+export const PHOTO_MIN_SHORT_SIDE = 300;
 
 const componentPhoto = {
   type: "object",
@@ -36,7 +36,7 @@ const componentPhoto = {
       title: "Image",
       type: "image",
       options: { hotspot: true },
-      description: "At least 600 px on the short side. Set the focal point: cards crop it portrait (A4) and 16:9 (phones).",
+      description: "At least 300 px on the short side (600 px or more looks best). Set the focal point: cards crop it portrait (A4) and 16:9 (phones).",
       validation: (rule) => [
         rule.required(),
         rule.custom((value) => {

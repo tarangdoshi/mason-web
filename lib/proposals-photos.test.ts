@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { componentSeeds, templateSeed } from "../content/proposals/seed";
-import { defaultAlt, jpegSize, MIN_SHORT_SIDE, parsePhotoFilename, planImport, sha256 } from "../scripts/proposals-import-photos";
-import { componentsFrom } from "./proposals/content";
+import { defaultAlt, documentIds, jpegSize, MIN_SHORT_SIDE, overLimit, parsePhotoFilename, planImport, resolvePhotoKey, sha256 } from "../scripts/proposals-import-photos";
+import { canonicalName, LONG_SIDE_MAX, mapDriveFile, SOURCE_ORDER } from "../scripts/proposals-prepare-photos";
+import { componentsFrom, withPublishedPhotos } from "./proposals/content";
 import { buildProposalDoc, componentPhoto, type ProposalView } from "./proposals/document";
 import { offlinePhotoUrls } from "./proposals/pdf";
 import { choosePhoto, croppedUrl, PHONE_CROP, photoCandidates, PORTRAIT_CROP } from "./proposals/photos";
@@ -99,12 +100,12 @@ test("card design: A4 portrait photo 120×160 at 12 px on a #F0EDE8 card; the ic
   assert.match(component, /mode === "screen" && item\.photoPhoneUrl/, "the PDF (a4) never gets the phone crop");
 });
 
-test("Studio: photos are {image, kind, colour?, alt} with the four finishes and a 600 px short-side check", () => {
+test("Studio: photos are {image, kind, colour?, alt} with the four finishes and a 300 px short-side check", () => {
   const schema = read("sanity/schemaTypes/proposals.ts");
   for (const value of ["black", "gold", "rose_gold", "silver"]) assert.match(schema, new RegExp(`value: "${value}"`));
   assert.match(schema, /name: "kind"[\s\S]*?value: "product"[\s\S]*?value: "install"[\s\S]*?rule\.required\(\)/);
   assert.match(schema, /name: "alt"[\s\S]*?rule\.required\(\)/);
-  assert.match(schema, /PHOTO_MIN_SHORT_SIDE = 600/);
+  assert.match(schema, /PHOTO_MIN_SHORT_SIDE = 300/);
 });
 
 /* ---------- Import script ---------- */
@@ -125,7 +126,7 @@ test("import: file names <key>[_<colour>]_<product|install>_<nn>.jpg; unknown ke
   assert.equal(defaultAlt({ key: "angled-grab-bar", colour: "black", kind: "install", index: 1 }), "L-shaped Shower grab bar, black, installed in a bathroom");
 });
 
-test("import: JPEG size from the SOF marker; under 600 px on the short side refused; duplicates by SHA-256 skipped", () => {
+test("import: JPEG size from the SOF marker; under 300 px on the short side refused; duplicates by SHA-256 skipped", () => {
   assert.deepEqual(jpegSize(jpeg(1200, 1600)), { width: 1200, height: 1600 });
   assert.equal(jpegSize(Uint8Array.from([0x89, 0x50, 0x4e, 0x47])), null);
   const onSanity = jpeg(800, 1000, 9);
@@ -148,16 +149,126 @@ test("import: JPEG size from the SOF marker; under 600 px on the short side refu
     "shower-stool_product_02.jpg:skip",
     "unknown-thing_product_01.jpg:reject"
   ]);
-  assert.match((plan[1] as { reason: string }).reason, /under 600 px on the short side/);
+  assert.match((plan[1] as { reason: string }).reason, /under 300 px on the short side/);
+  assert.equal(MIN_SHORT_SIDE, 300);
+  assert.equal(planImport([{ file: "shower-stool_product_01.jpg", bytes: jpeg(480, 317, 7) }], new Map())[0].action, "upload", "a 317 px catalogue crop is accepted");
 });
 
 test("import: dry run by default, DRAFT only, token from ~/.mason-private and never printed", () => {
   const script = read("scripts/proposals-import-photos.ts");
   assert.match(script, /const apply = args\.includes\("--apply"\)/);
   assert.match(script, /Dry run: nothing uploaded or written/);
-  assert.match(script, /const draftId = `drafts\.\$\{publishedId\}`/);
+  assert.match(script, /draftId: `drafts\.\$\{base\}`/);
+  assert.match(script, /transaction\.createIfNotExists\(/);
   assert.doesNotMatch(script, /\.publish\(|commit\(\{[^}]*publish/);
   assert.match(script, /\.mason-private", "sanity-editor-token"/);
   assert.doesNotMatch(script, /console\.\w+\([^;]*(\$\{token\}|\btoken\s*[,)])/, "the token value never reaches a log line");
   assert.match(read("package.json"), /"proposals:import-photos": "tsx scripts\/proposals-import-photos\.ts"/);
+});
+
+test("staff preview: draft copy, PUBLISHED photos only (an imported draft photo never reaches a family)", () => {
+  const merged = withPublishedPhotos(
+    [{ key: "shower-stool", benefitLine: "Draft copy" }, { key: "two-way-lock", benefitLine: "Lock" }],
+    [{ key: "shower-stool", photos: [lib(SANITY)] }, { key: "folding-bar", photos: [lib(SANITY)] }]
+  );
+  assert.deepEqual(merged.map((item) => `${item.key}:${item.benefitLine}:${item.photos.length}`), ["shower-stool:Draft copy:1", "two-way-lock:Lock:0", "folding-bar:null:1"]);
+  const content = read("lib/proposals/content.ts");
+  assert.match(content, /const photoClient = preview \? client\.withConfig\(\{ perspective: "published" \}\) : client;/);
+  assert.match(content, /photoClient\.fetch<[^>]*>\(COMPONENT_PHOTOS_QUERY/);
+  assert.match(content, /photoClient\.fetch<[^>]*>\(SITE_PHOTOS_QUERY/);
+  assert.doesNotMatch(content.match(/const COMPONENTS_QUERY = `[^`]*`/)![0], /photos/, "the draft-perspective query carries no photos");
+});
+
+test("website photos: an uploaded asset or the bundled fallbackSrc; legacy library entries read as product shots", () => {
+  const content = read("lib/proposals/content.ts");
+  assert.match(content, /"url": coalesce\(image\.asset->url, image\.fallbackSrc\)/);
+  assert.match(content, /"url": coalesce\(image\.asset->url, asset->url\)/);
+  const out = componentsFrom([], [{ key: "shower-stool", url: "/images/packages/stool.jpg", alt: "Stool" }]);
+  assert.equal(croppedUrl({ url: out["shower-stool"].sitePhoto!.url! }, PORTRAIT_CROP), "/images/packages/stool.jpg");
+  assert.equal(choosePhoto([], out["shower-stool"].sitePhoto)?.source, "site");
+});
+
+test("import: document found by key (any id) before upload; createIfNotExists; warns past Studio's 12", () => {
+  const ids = documentIds([
+    { _id: "drafts.abc123", key: "shower-stool" }, { _id: "abc123", key: "shower-stool" },
+    { _id: "componentLibrary-folding-bar", key: "folding-bar" }, { _id: "drafts.only-draft", key: "two-way-lock" }
+  ]);
+  assert.deepEqual(ids.get("shower-stool"), { publishedId: "abc123", draftId: "drafts.abc123" });
+  assert.deepEqual(ids.get("folding-bar"), { publishedId: "componentLibrary-folding-bar", draftId: "drafts.componentLibrary-folding-bar" });
+  assert.deepEqual(ids.get("two-way-lock"), { publishedId: null, draftId: "drafts.only-draft" });
+  const plan = planImport(
+    [{ file: "shower-stool_product_01.jpg", bytes: jpeg(1200, 1600, 4) }, { file: "folding-bar_product_01.jpg", bytes: jpeg(1200, 1600, 5) }],
+    new Map(), new Set(["folding-bar"])
+  );
+  assert.deepEqual(plan.map((row) => `${row.file}:${row.action}`), ["folding-bar_product_01.jpg:upload", "shower-stool_product_01.jpg:reject"]);
+  assert.match((plan[1] as { reason: string }).reason, /no componentLibrary document/);
+  assert.deepEqual(overLimit(plan, new Map([["folding-bar", 12]])), [{ key: "folding-bar", total: 13 }]);
+  assert.deepEqual(overLimit(plan, new Map([["folding-bar", 11]])), []);
+  const script = read("scripts/proposals-import-photos.ts");
+  assert.ok(script.indexOf("const target = ids.get(key)") < script.indexOf("assets.upload("), "the document is checked before any upload");
+});
+
+test("import: JPEG fill bytes before a marker are skipped; the 7 Dec proposal's short/long grab bars map to vertical-grab-bars", () => {
+  const plain = jpeg(1200, 1600);
+  const filled = Uint8Array.from([...plain.slice(0, 2), 0xff, 0xff, ...plain.slice(2)]);
+  assert.deepEqual(jpegSize(filled), { width: 1200, height: 1600 });
+  assert.equal(resolvePhotoKey("vertical-grab-bar-short"), "vertical-grab-bars");
+  assert.equal(resolvePhotoKey("vertical-grab-bar-long"), "vertical-grab-bars");
+  assert.deepEqual(parsePhotoFilename("vertical-grab-bar-long_gold_install_01.jpg"), { key: "vertical-grab-bars", colour: "gold", kind: "install", index: 1 });
+});
+
+test("prepare: the CTO's prefix map; DNU*, IMG_*, *About* and unmapped files skipped; kind and colour from the name", () => {
+  const map = (file: string) => { const d = mapDriveFile(file); return d.action === "map" ? `${d.key}|${d.kind}|${d.colour}` : `skip:${d.reason}`; };
+  assert.equal(map("Folding_SupportBar_1.HEIC"), "folding-bar|product|null");
+  assert.equal(map("LShaped_GrabBar_Rose Gold_installed.heic"), "angled-grab-bar|install|rose_gold");
+  assert.equal(map("Post_Shower_Mat 2.jpg"), "anti-slip-mat-post-shower|product|null");
+  assert.equal(map("Shower_Anti-Slip_Mat.HEIC"), "anti-slip-mat-shower|product|null");
+  assert.equal(map("Raised_Toilet_Seat.HEIC"), "raised-toilet-seat|product|null");
+  assert.equal(map("Shower_Stool_fitted.HEIC"), "shower-stool|install|null");
+  assert.equal(map("Reinforced_Fixture_Support.HEIC"), "total-support-solution|product|null");
+  assert.equal(map("Bathroom Slippers.HEIC"), "slippers-one|product|null");
+  assert.equal(map("Edge_Proofing_black.HEIC"), "corner-safety|product|black");
+  assert.equal(map("Drain_Clear.HEIC"), "drainage-solution|product|null");
+  assert.match(map("DNU_Shower_Stool.HEIC"), /^skip:DNU/);
+  assert.match(map("IMG_4411.HEIC"), /^skip:IMG_/);
+  assert.match(map("About_Mason.HEIC"), /^skip:\*About\*/);
+  assert.match(map("Shower_Stool_About.HEIC"), /^skip:\*About\*/);
+  assert.match(map("Something_else.HEIC"), /^skip:no prefix/);
+  assert.match(map("notes.pdf"), /^skip:not a photo/);
+  const taken = new Set<string>();
+  assert.equal(canonicalName("shower-stool", null, "product", taken), "shower-stool_product_01.jpg");
+  assert.equal(canonicalName("shower-stool", null, "product", taken), "shower-stool_product_02.jpg");
+  assert.equal(canonicalName("shower-stool", "black", "install", taken), "shower-stool_black_install_01.jpg");
+  for (const name of taken) assert.ok(!("error" in parsePhotoFilename(name)), name);
+  assert.equal(LONG_SIDE_MAX, 2000);
+  const script = read("scripts/proposals-prepare-photos.ts");
+  assert.doesNotMatch(script, /withMetadata|keepExif|keepMetadata/, "EXIF and GPS are never copied to the output");
+  assert.doesNotMatch(script, /@sanity\/client|createClient/, "prepare never talks to Sanity");
+});
+
+test("source order: from-catalogue → from-proposal → Drive decides the lead photo; the import keeps that order", () => {
+  assert.deepEqual(SOURCE_ORDER, ["from-catalogue", "from-proposal"]);
+  const files = [
+    { file: "folding-bar_product_01.jpg", bytes: jpeg(800, 800, 11) },
+    { file: "folding-bar_black_product_01.jpg", bytes: jpeg(800, 800, 12) },
+    { file: "folding-bar_product_02.jpg", bytes: jpeg(800, 800, 13) }
+  ];
+  // By name alone the black shot would come first; the prepare script's order puts the catalogue's uncoloured shot first.
+  const order = ["folding-bar_product_01.jpg", "folding-bar_product_02.jpg", "folding-bar_black_product_01.jpg"];
+  assert.deepEqual(planImport(files, new Map(), undefined, order).map((row) => row.file), order);
+  assert.deepEqual(planImport(files, new Map()).map((row) => row.file), ["folding-bar_black_product_01.jpg", "folding-bar_product_01.jpg", "folding-bar_product_02.jpg"]);
+  const photos = order.map((file) => ({ url: `/${file}`, kind: "product", colour: file.includes("black") ? "black" : null, alt: "" }));
+  assert.equal(choosePhoto(photos, null)?.url, "/folding-bar_product_01.jpg", "no colour: the first appended (catalogue) photo leads");
+  assert.equal(choosePhoto(photos, null, "black")?.url, "/folding-bar_black_product_01.jpg");
+  const prepare = read("scripts/proposals-prepare-photos.ts");
+  assert.match(prepare, /writeFileSync\(path\.join\(photos, ORDER_FILE\)/);
+  assert.match(prepare, /class="px"/, "the contact sheet shows each photo's pixel size");
+});
+
+test("A4 fit: regular holds 6 essential + 2 add-on cards; 5–6 add-ons use the 42×56 card, never on phones", () => {
+  const css = read("components/proposals/proposal-document.module.css");
+  assert.match(css, /\.doc\[data-mode="a4"\] \.itemGrid\[data-many\] \.itemPhoto,[\s\S]*?width: 42px;\s*height: 56px;/);
+  assert.match(css, /@media \(min-width: 431px\) \{\s*\.doc\[data-mode="screen"\] \.itemGrid\[data-many\]/);
+  assert.match(read("components/proposals/ProposalDocument.tsx"), /const ADDON_CARDS_PER_TWO_ROWS = 4;/);
+  assert.match(read("lib/proposals/document.ts"), /REGULAR_MAX_ADDON_CARDS = 2;/);
 });

@@ -185,12 +185,17 @@ export function buildProposalDoc(view: ProposalView, content: ProposalContent): 
 /** Lines in the Option A card (items, always-included lines, complimentary items). Above this the
     document uses a compact density so the approved 3 A4 pages still hold everything. */
 export const COMPACT_ABOVE_LINES = 9;
+/** Cards that fit at the regular 7 Dec size (120×160 photo): page 2 holds 6 essential cards (3 rows); page 3 shares
+    its height with the panels, price strip and disclaimer, so it holds one row of 2 add-on cards. Measured by the
+    Playwright "largest regular-density proposal" test. */
+export const REGULAR_MAX_ESSENTIAL_CARDS = 6;
+export const REGULAR_MAX_ADDON_CARDS = 2;
 
 export function documentDensity(doc: ProposalDoc): "regular" | "compact" {
   const optionA = doc.essential.length + doc.complimentary.length + doc.copy.optionsPage.includedLines.length;
   const optionB = doc.addon.length + 1;
   const cards = doc.essential.length + doc.complimentary.length;
-  return optionA > COMPACT_ABOVE_LINES || optionB > COMPACT_ABOVE_LINES || cards > 6 || doc.addon.length > 6 ? "compact" : "regular";
+  return optionA > COMPACT_ABOVE_LINES || optionB > COMPACT_ABOVE_LINES || cards > REGULAR_MAX_ESSENTIAL_CARDS || doc.addon.length > REGULAR_MAX_ADDON_CARDS ? "compact" : "regular";
 }
 
 /** Page-1 list line: "Vertical grab bars × 2 (1 short, 1 long)". */
