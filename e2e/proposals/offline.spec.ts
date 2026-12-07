@@ -32,6 +32,9 @@ test("offline: build → price → Show family → PDF → share and accept queu
   test.setTimeout(180_000);
   await signIn(page, "admin");
   await openControlled(page);
+  // The precache put the website's bundled photo (a same-origin fallbackSrc path, fetched with no "image"
+  // destination) in the service worker's own cache, not only the browser's HTTP cache, which may evict it.
+  await expect.poll(() => page.evaluate(async () => Boolean(await caches.match("/images/packages/goa-essential-after.jpg"))), { message: "website photo in the SW cache", timeout: 30_000 }).toBe(true);
 
   await context.setOffline(true);
   // The page itself comes from the service worker with no signal.
@@ -55,6 +58,12 @@ test("offline: build → price → Show family → PDF → share and accept queu
   await page.getByTestId("show-family").click();
   const family = page.getByTestId("family-view");
   await expect(family.getByTestId("family-page-1")).toContainText("Prepared for Mrs Example");
+  // Photos offline: the library photo and the website's bundled photo (a same-origin fallbackSrc path) both load.
+  for (const key of ["angled-grab-bar", "vertical-grab-bars"]) {
+    const photo = family.getByTestId(`doc-item-photo-${key}`);
+    await expect(photo).toBeVisible();
+    await expect.poll(() => photo.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0), { message: `${key} photo offline` }).toBe(true);
+  }
   await page.getByTestId("family-close").click();
 
   // The PDF, made on the tablet.

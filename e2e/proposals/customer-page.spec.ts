@@ -71,7 +71,7 @@ test("photos: the library photo, else the website package-item photo, else the l
   const angled = page.getByTestId("doc-item-photo-angled-grab-bar");
   await expect(angled).toHaveAttribute("src", "/apple-icon.png");
   await expect(angled).toHaveAttribute("alt", "L-shaped grab bar");
-  await expect(page.getByTestId("doc-item-photo-vertical-grab-bars")).toHaveAttribute("src", "/proposals-icon-512.png");
+  await expect(page.getByTestId("doc-item-photo-vertical-grab-bars")).toHaveAttribute("src", "/images/packages/goa-essential-after.jpg");
   await expect(page.getByTestId("doc-item-two-way-lock").getByTestId("doc-item-icon-two-way-lock")).toBeVisible();
   await expect(page.getByTestId("doc-item-two-way-lock").locator("img")).toHaveCount(0);
   if ((page.viewportSize()?.width ?? 0) > 430) {

@@ -124,6 +124,11 @@ async function main() {
   }
   const sharp = loadSharp();
   const photos = path.join(out, "photos");
+  // A fresh folder every run: old files would be renumbered and fall outside .import-order.
+  if (existsSync(photos) && readdirSync(photos).length > 0) {
+    console.error(`${photos} is not empty. Delete it (or choose another <out>) and run again.`);
+    process.exit(2);
+  }
   mkdirSync(photos, { recursive: true });
   const scratch = mkdtempSync(path.join(os.tmpdir(), "proposal-photos-"));
   const taken = new Set(readdirSync(photos));

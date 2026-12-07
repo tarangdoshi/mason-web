@@ -283,7 +283,8 @@ flagged (CTO, 7 Dec: some catalogue crops are 317–480 px).
 
 **Offline:** the staff screen precaches every photo a card could pick, in both crops, for every component (any
 grab-bar colour). The service worker keeps up to 280 photo responses (14 components × 5 candidates × 2 crops × 2
-formats, the worst case).
+formats, the worst case). Same-origin website photos (`fallbackSrc` paths) are cached too: the precache fetches
+them with no "image" destination, so the worker matches them by file extension.
 
 **Import:** `pnpm proposals:import-photos <folder> [--apply]`.
 * **File names:** `<component-key>[_<colour>]_<product|install>_<nn>.jpg`.
@@ -314,6 +315,7 @@ formats, the worst case).
   colour word in the name is kept.
 * **Conversion:** HEIC is decoded with macOS `sips`. Every photo is re-encoded with sharp as JPEG with the long
   side ≤ 2000 px, and EXIF/GPS are dropped.
+* **Fresh folder:** refuses a non-empty `<out>/photos/` (old files would be renumbered and fall outside the order).
 * **Output:** `<out>/photos/` holds canonically named files. `<out>/contact-sheet.html` shows one thumbnail per
   file in import order, with its component, kind, colour, pixel size and import status, plus the skipped list.
 * **Order:** the founder approves the sheet, then `pnpm proposals:import-photos <out>/photos` (dry run), then

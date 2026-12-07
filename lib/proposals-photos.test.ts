@@ -272,3 +272,9 @@ test("A4 fit: regular holds 6 essential + 2 add-on cards; 5–6 add-ons use the 
   assert.match(read("components/proposals/ProposalDocument.tsx"), /const ADDON_CARDS_PER_TWO_ROWS = 4;/);
   assert.match(read("lib/proposals/document.ts"), /REGULAR_MAX_ADDON_CARDS = 2;/);
 });
+
+test("offline: the service worker caches same-origin website photos fetched by precache/inline (no image destination)", () => {
+  const sw = read("public/proposals-sw.js");
+  assert.match(sw, /sameOrigin && !url\.pathname\.startsWith\("\/_next\/"\) && \/\\\.\(jpe\?g\|png\|webp\|avif\)\$\/i\.test\(url\.pathname\)/);
+  assert.match(read("scripts/proposals-prepare-photos.ts"), /is not empty\. Delete it/);
+});

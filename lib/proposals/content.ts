@@ -38,7 +38,8 @@ function seedContent(): ProposalContent {
     components: Object.fromEntries(Object.entries(componentSeeds).map(([key, seed]) => [key, {
       benefitLine: seed.benefitLine,
       photos: key === "angled-grab-bar" ? [{ url: "/apple-icon.png", kind: "product", alt: "L-shaped grab bar" }] : [],
-      sitePhoto: key === "vertical-grab-bars" || key === "angled-grab-bar" ? { url: "/proposals-icon-512.png", alt: "Grab bar on a tiled wall" } : null
+      // A bundled website photo path, as imageWithAlt.fallbackSrc gives (not in the service worker's shell precache).
+      sitePhoto: key === "vertical-grab-bars" || key === "angled-grab-bar" ? { url: "/images/packages/goa-essential-after.jpg", alt: "Grab bar on a tiled wall" } : null
     }]))
   };
 }

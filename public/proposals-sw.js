@@ -108,6 +108,12 @@ self.addEventListener("fetch", (event) => {
     }
     return;
   }
+  // Website package-item photos still on their bundled file (imageWithAlt.fallbackSrc, e.g. /images/packages/…):
+  // precachePhotos and inlinePhotos fetch() them, which has no "image" destination, so match them by extension.
+  if (sameOrigin && !url.pathname.startsWith("/_next/") && /\.(jpe?g|png|webp|avif)$/i.test(url.pathname)) {
+    event.respondWith(cacheFirst(request, DATA, MAX_PHOTOS).catch(() => fetch(request)));
+    return;
+  }
   if (request.mode !== "navigate" || !sameOrigin) return;
 
   // The builder: network first; offline, the last copy. Stored without the query string (?zohoLeadId=…), which
