@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { kv, offlineStore } from "../../../../../lib/proposals/offline/idb";
 import { enqueue as addOp, syncQueue, type Executors, type Op, type OpResult, type QueuedOp, type SyncEvent } from "../../../../../lib/proposals/offline/queue";
-import { acceptProposal, markProposalLost, saveAndPriceProposal, shareProposal } from "../actions";
+import { acceptProposal, markProposalLost, saveAndPriceProposal, setProposalColour, shareProposal } from "../actions";
 
 /* Drives the offline queue from the staff screen: counts what is waiting, sends it when the connection returns
    (the browser's online event, a 20 s retry while anything waits, and on demand), and reports each op the API
@@ -29,6 +29,11 @@ const executors: Executors = {
     const result = await saveAndPriceProposal(serverId, draft, key, create);
     const outcome = fromResult(result, result, result.id);
     return outcome.status === "done" && result.ok ? { ...outcome, totals: { essentialPaise: result.essentialPaise, addonPaise: result.addonPaise } } : outcome;
+  },
+  async colour(serverId, colour, key) {
+    if (!navigator.onLine) return { status: "offline" };
+    const result = await setProposalColour(serverId, colour, key);
+    return fromResult(result, result);
   },
   async share(serverId, key) {
     if (!navigator.onLine) return { status: "offline" };

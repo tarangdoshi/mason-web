@@ -70,6 +70,7 @@ export function localDocument(draft: BuilderDraft, priced: PricingResult, conten
     priceSnapshot: { lines: priced.snapshot.lines },
     essentialTotalPaise: priced.essentialTotalPaise,
     addonTotalPaise: priced.addonTotalPaise,
+    colour: body.colour,
     override: override ? { essentialPaise: override.essentialPaise ?? undefined, addonPaise: override.addonPaise ?? undefined } : null
   }), content);
 }

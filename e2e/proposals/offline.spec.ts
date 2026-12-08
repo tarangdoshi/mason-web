@@ -13,6 +13,14 @@ const summary = async (page: Page) => (await writes(page)).map((entry) => `${ent
 async function signIn(page: Page, role: "admin" | "agent") {
   await page.context().addCookies([{ name: "mason-crm-session", value: `e2e-${role}`, url: "http://127.0.0.1:3410" }]);
 }
+/** The grab-bar colour picker (one choice for the proposal; "To be chosen" = none). */
+async function pickColour(page: Page, label: "Black" | "Gold" | "Rose Gold" | "Silver" | "To be chosen") {
+  // A DOM click: on the iPad portrait layout the CRM's sticky header sits over the panel after Playwright's own
+  // scroll, and the site's smooth scrolling keeps it moving. The radio's change handler runs the same either way.
+  const radio = page.getByTestId("colour-panel").getByRole("radio", { name: label, exact: true });
+  await radio.dispatchEvent("click");
+  await expect(radio).toBeChecked();
+}
 const mock = (page: Page, path: string, data?: unknown) => page.request.post(`${API}${path}`, data === undefined ? undefined : { data });
 
 /** Opens the builder and waits until the service worker controls it and holds the offline copy. */
@@ -59,7 +67,7 @@ test("offline: build → price → Show family → PDF → share and accept queu
   const family = page.getByTestId("family-view");
   await expect(family.getByTestId("family-page-1")).toContainText("Prepared for Mrs Example");
   // Photos offline: the library photo and the website's bundled photo (a same-origin fallbackSrc path) both load.
-  for (const key of ["angled-grab-bar", "vertical-grab-bars"]) {
+  for (const key of ["angled-grab-bar", "long-vertical-grab-bar"]) {
     const photo = family.getByTestId(`doc-item-photo-${key}`);
     await expect(photo).toBeVisible();
     await expect.poll(() => photo.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0), { message: `${key} photo offline` }).toBe(true);
@@ -79,12 +87,21 @@ test("offline: build → price → Show family → PDF → share and accept queu
   await expect(page.getByTestId("share-link-pending")).toBeVisible({ timeout: 30_000 });
   await expect(badge).toHaveText("Waiting for signal: 2 items");
 
+  // Accept needs the grab-bar colour; chosen after the share (allowed on a shared proposal), queued too.
+  await page.getByTestId("accept-addon").click();
+  await page.getByTestId("accept-confirm-yes").click();
+  await expect(page.getByTestId("accept-error")).toHaveText("Choose the grab-bar colour before accepting this option.");
+  await page.getByRole("button", { name: "Cancel" }).click();
+  await pickColour(page, "Gold");
+  await expect(page.getByTestId("colour-line")).toHaveText("Colour: Gold");
+  await expect(badge).toHaveText("Waiting for signal: 3 items");
+
   // Customer accepts Essential + Add-on: queued too.
   await page.getByTestId("accept-addon").click();
   await expect(page.getByTestId("accept-confirm")).toContainText("₹24,999");
   await page.getByTestId("accept-confirm-yes").click();
   await expect(page.getByTestId("accept-done")).toBeVisible();
-  await expect(badge).toHaveText("Waiting for signal: 3 items");
+  await expect(badge).toHaveText("Waiting for signal: 4 items");
   expect(await writes(page)).toEqual([]); // nothing reached the API while offline
 
   // Back online: everything syncs, in order, once.
@@ -92,8 +109,9 @@ test("offline: build → price → Show family → PDF → share and accept queu
   await expect(badge).toHaveCount(0, { timeout: 45_000 });
   await expect(page.getByTestId("share-link")).toHaveValue(/\/p\/[A-Za-z0-9_-]{22}$/);
   await expect(page.getByTestId("open-payments-case")).toHaveAttribute("href", /^\/crm\/payments\/[0-9a-f-]{36}$/);
-  const expected = ["POST /api/v1/internal/proposals", "POST /api/v1/internal/proposals/:id/price", "POST /api/v1/internal/proposals/:id/share", "POST /api/v1/internal/proposals/:id/accept"];
+  const expected = ["POST /api/v1/internal/proposals", "POST /api/v1/internal/proposals/:id/price", "POST /api/v1/internal/proposals/:id/share", "PATCH /api/v1/internal/proposals/:id", "POST /api/v1/internal/proposals/:id/accept"];
   expect(await summary(page)).toEqual(expected);
+  expect((await writes(page))[3].body).toEqual({ colour: "gold" });
   const created = (await writes(page))[0];
   expect(created.body).toMatchObject({ zohoLeadId: "1234567890", displayName: "Mrs Example" });
   expect((created.body as { items: { component: string; tier: string }[] }).items.find((item) => item.component === "two-way-lock")?.tier).toBe("addon");
@@ -134,7 +152,7 @@ test("offline: the server re-prices on sync; a queued share waits until staff ha
   await page.getByTestId("share-start").click();
   await page.getByTestId("share-confirm-yes").click();
   await expect(page.getByTestId("share-link-pending")).toBeVisible({ timeout: 30_000 });
-  await mock(page, "/__price-delta", { paise: 10_000 }); // ₹100 a unit more on the server: 19 units → ₹26,149 → ₹26,999
+  await mock(page, "/__price-delta", { paise: 10_000 }); // ₹100 a unit more on the server: 19 units → ₹26,650 → ₹26,999
   await context.setOffline(false);
   const badge = page.getByTestId("sync-badge");
   await expect(badge).toContainText("priced this proposal differently", { timeout: 45_000 });
@@ -195,6 +213,7 @@ test("accept online (admin): confirm, share + accept, then the payments case ope
   await page.getByTestId("show-family").click();
   await page.getByTestId("family-close").click();
   await expect(page.getByTestId("accept-addon")).toHaveCount(0); // no add-ons, one option
+  await pickColour(page, "Silver");
   await page.getByTestId("accept-essential").click();
   await expect(page.getByTestId("accept-confirm")).toContainText("This also shares the proposal");
   await page.getByTestId("accept-confirm-yes").click();
@@ -213,7 +232,67 @@ async function pricedAndShown(page: Page, lead: string) {
   await expect(page.getByTestId("total-essential")).toContainText("₹24,999");
   await page.getByTestId("show-family").click();
   await page.getByTestId("family-close").click();
+  await pickColour(page, "Black");
+  await expect.poll(async () => (await writes(page)).some((entry) => entry.method === "PATCH" && JSON.stringify(entry.body) === '{"colour":"black"}')).toBe(true);
 }
+
+test("colour: optional to share, required to accept; chosen after sharing it is a colour-only save (no re-price, link kept)", async ({ page }) => {
+  await signIn(page, "admin");
+  await page.goto("/crm/proposals/new");
+  await page.getByLabel("Customer display name").fill("Mrs Example");
+  await page.getByLabel("Zoho Lead ID").fill("1234567801");
+  await page.getByRole("button", { name: "Save draft and price" }).click();
+  await expect(page.getByTestId("total-essential")).toContainText("₹24,999");
+  await expect(page.getByTestId("colour-line")).toHaveText("Colour: to be chosen");
+  // Share with no colour: the customer page says so on the grab-bar cards.
+  await page.getByTestId("share-start").click();
+  await page.getByTestId("share-confirm-yes").click();
+  await expect(page.getByTestId("share-ready")).toBeVisible({ timeout: 30_000 });
+  const link = await page.getByTestId("share-link").inputValue();
+  const token = link.split("/p/")[1];
+  const before = (await writes(page)).length;
+  // Accept is refused here before anything is sent.
+  await page.getByTestId("accept-essential").click();
+  await page.getByTestId("accept-confirm-yes").click();
+  await expect(page.getByTestId("accept-error")).toHaveText("Choose the grab-bar colour before accepting this option.");
+  expect((await writes(page)).length).toBe(before);
+  await page.getByRole("button", { name: "Cancel" }).click();
+  // The colour on the shared proposal: one PATCH {colour}, no price call; the customer page shows it.
+  await pickColour(page, "Rose Gold");
+  await expect.poll(async () => (await summary(page)).slice(before)).toEqual(["PATCH /api/v1/internal/proposals/:id"]);
+  expect((await writes(page)).at(-1)).toMatchObject({ body: { colour: "rose_gold" } });
+  expect((await writes(page)).at(-1)?.idempotencyKey).toMatch(/:colour$/);
+  const customer = await page.context().newPage();
+  await customer.goto(`/p/${token}`);
+  await expect(customer.getByTestId("doc-item-long-vertical-grab-bar")).toContainText("Colour: Rose Gold.");
+  await customer.close();
+  // Accept now goes through.
+  await page.getByTestId("accept-essential").click();
+  await page.getByTestId("accept-confirm-yes").click();
+  await page.waitForURL(/\/crm\/payments\/[0-9a-f-]{36}$/);
+  expect((await summary(page)).at(-1)).toBe("POST /api/v1/internal/proposals/:id/accept");
+});
+
+test("colour: the API's 422 COLOUR_REQUIRED reads as the same message", async ({ page }) => {
+  // A missing colour is normally caught on the tablet; the API's own refusal (e.g. another device cleared the colour
+  // meanwhile) shows the same words.
+  await signIn(page, "admin");
+  await page.goto("/crm/proposals/new");
+  await page.getByLabel("Customer display name").fill("Mrs Example");
+  await page.getByLabel("Zoho Lead ID").fill("1234567802");
+  await page.getByRole("button", { name: "Save draft and price" }).click();
+  await expect(page.getByTestId("total-essential")).toContainText("₹24,999");
+  await page.getByTestId("show-family").click();
+  await page.getByTestId("family-close").click();
+  await pickColour(page, "Gold");
+  await expect.poll(async () => (await writes(page)).some((entry) => entry.method === "PATCH" && JSON.stringify(entry.body) === '{"colour":"gold"}')).toBe(true);
+  // Another device clears it on the server.
+  const id = (await writes(page)).find((entry) => entry.method === "PATCH")!.path.split("/").at(-1)!;
+  await page.request.patch(`${API}/api/v1/internal/proposals/${id}`, { headers: { authorization: "Bearer e2e-admin" }, data: { colour: null } });
+  await page.getByTestId("accept-essential").click();
+  await page.getByTestId("accept-confirm-yes").click();
+  await expect(page.getByTestId("accept-error")).toHaveText("Choose the grab-bar colour before accepting this option.");
+});
 
 test("accept: an agent on their own lead at the computed price accepts (gap 9), each write with its own key", async ({ page }) => {
   await signIn(page, "agent");

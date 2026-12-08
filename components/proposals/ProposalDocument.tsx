@@ -1,6 +1,6 @@
 import type { KeyboardEvent } from "react";
 import { Newsreader } from "next/font/google";
-import { cardBody, documentDensity, optionLine, type DocItem, type ProposalDoc } from "../../lib/proposals/document";
+import { cardBody, documentDensity, documentPages, optionLine, type DocItem, type ProposalDoc } from "../../lib/proposals/document";
 import { photoSources } from "../../lib/proposals/photos";
 import ComponentIcon from "./ComponentIcon";
 import styles from "./proposal-document.module.css";
@@ -8,7 +8,8 @@ import styles from "./proposal-document.module.css";
 // Newsreader with its optical-size axis, as in the approved design (display sizes use the finer display cut).
 const display = Newsreader({ subsets: ["latin"], axes: ["opsz"], style: ["normal"], variable: "--font-proposal-display" });
 
-/* The 3-page customer proposal (approved 20 Nov design, A4 794×1123 per page). Presentational only: the
+/* The 3-page customer proposal (approved 20 Nov design, A4 794×1123 per page; a 4th page when the add-on has 5 or
+   more cards: they get page 3 to themselves and "What happens next" moves to page 4). Presentational only: the
    customer page, the staff "Show family" view and the browser PDF all render this one component.
    mode "screen" stacks/reflows pages on phones and scales them on small tablets; mode "a4" is always the
    fixed A4 layout (used for the PDF). */
@@ -35,7 +36,7 @@ function PageFooter({ doc, page }: { doc: ProposalDoc; page: number }) {
   return (
     <footer className={styles.footer}>
       <span>{doc.copy.footer || "masoncompany.in"}</span>
-      <span>{page} of 3</span>
+      <span>{page} of {documentPages(doc)}</span>
     </footer>
   );
 }
@@ -66,17 +67,10 @@ function ItemPhoto({ item, mode }: { item: DocItem; mode: "screen" | "a4" }) {
 }
 
 const PHONE_MEDIA = "(max-width: 430px)";
-/** Page 3 holds two rows of compact add-on cards; more than this uses the smaller "many" card. */
-const ADDON_CARDS_PER_TWO_ROWS = 4;
 
-function ItemCards({ items, showQty, mode }: { items: DocItem[]; showQty: "always" | "many"; mode: "screen" | "a4" }) {
+function ItemCards({ items, showQty, mode, colour }: { items: DocItem[]; showQty: "always" | "many"; mode: "screen" | "a4"; colour: string | null }) {
   return (
-    <div
-      className={styles.itemGrid}
-      data-compact={showQty === "many" ? "" : undefined}
-      // Five or six add-ons: page 3 needs a third row of cards, so its cards are smaller still (A4 and tablet only).
-      data-many={showQty === "many" && items.length > ADDON_CARDS_PER_TWO_ROWS ? "" : undefined}
-    >
+    <div className={styles.itemGrid} data-compact={showQty === "many" ? "" : undefined}>
       {items.map((item, index) => (
         <article
           key={item.key}
@@ -89,7 +83,7 @@ function ItemCards({ items, showQty, mode }: { items: DocItem[]; showQty: "alway
           ) : (
             // No photo in the library or on the website: a line icon in Mason colours (page, Show family and PDF).
             <span className={styles.itemIcon} data-testid={`doc-item-icon-${item.key}`}>
-              <ComponentIcon componentKey={item.key} />
+              <ComponentIcon componentKey={item.iconKey} />
             </span>
           )}
           <div className={styles.itemText}>
@@ -98,7 +92,7 @@ function ItemCards({ items, showQty, mode }: { items: DocItem[]; showQty: "alway
               {item.complimentary ? <span className={styles.tag}>Complimentary</span> : null}
               {showQty === "always" || item.qty > 1 ? <span className={styles.qty}>× {item.qty}</span> : null}
             </div>
-            {cardBody(item) ? <p className={styles.itemBody}>{cardBody(item)}</p> : null}
+            {cardBody(item, colour) ? <p className={styles.itemBody} data-testid={`doc-item-body-${item.key}`}>{cardBody(item, colour)}</p> : null}
           </div>
         </article>
       ))}
@@ -142,11 +136,12 @@ export default function ProposalDocument({ doc, mode = "screen", chosen = null, 
     ? options.trustChips!.filter((chip) => chip.trim())
     : options.reassurances.map((item) => item.title);
   const hasAddon = doc.addonPrice !== null;
+  const pages = documentPages(doc);
 
   return (
     <div className={`${styles.doc} ${display.variable}`} data-mode={mode} data-density={documentDensity(doc)} data-testid={`${idPrefix}-document`}>
       {/* Page 1 · Your options */}
-      <section className={styles.page} data-testid={`${idPrefix}-page-1`} aria-label="Page 1 of 3: your options">
+      <section className={styles.page} data-testid={`${idPrefix}-page-1`} aria-label={`Page 1 of ${pages}: your options`}>
         <Header right={options.headerLabel} large />
         <p className={styles.eyebrow} data-testid={`${idPrefix}-eyebrow`}>{options.eyebrow}</p>
         <h1 className={styles.title} data-testid={`${idPrefix}-title`}>
@@ -221,7 +216,7 @@ export default function ProposalDocument({ doc, mode = "screen", chosen = null, 
       </section>
 
       {/* Page 2 · Essential Package */}
-      <section className={styles.page} data-testid={`${idPrefix}-page-2`} aria-label="Page 2 of 3: Essential Package">
+      <section className={styles.page} data-testid={`${idPrefix}-page-2`} aria-label={`Page 2 of ${pages}: Essential Package`}>
         <Header right={forLine} />
         <div className={styles.partHead}>
           <div>
@@ -234,7 +229,7 @@ export default function ProposalDocument({ doc, mode = "screen", chosen = null, 
             {copy.essentialPage.priceSuffix ? <p className={styles.priceSuffix}>{copy.essentialPage.priceSuffix}</p> : null}
           </div>
         </div>
-        <ItemCards items={[...doc.essential, ...doc.complimentary]} showQty="always" mode={mode} />
+        <ItemCards items={[...doc.essential, ...doc.complimentary]} showQty="always" mode={mode} colour={doc.colourLine} />
         {copy.essentialPage.included.length ? (
           <div className={styles.panel}>
             <h3 className={styles.panelTitle}>{copy.essentialPage.includedHeading}</h3>
@@ -251,15 +246,15 @@ export default function ProposalDocument({ doc, mode = "screen", chosen = null, 
         <PageFooter doc={doc} page={2} />
       </section>
 
-      {/* Page 3 · Add-on & next steps */}
-      <section className={styles.page} data-testid={`${idPrefix}-page-3`} aria-label="Page 3 of 3: Add-on and next steps">
+      {/* Page 3 · Add-on & next steps (5+ add-on cards: page 3 is the add-on, page 4 the next steps) */}
+      <section className={styles.page} data-testid={`${idPrefix}-page-3`} aria-label={pages === 4 ? `Page 3 of 4: Add-on` : `Page 3 of 3: Add-on and next steps`}>
         <Header right={forLine} />
         {hasAddon ? (
           <>
             <p className={styles.eyebrow} data-part="">{copy.addonPage.eyebrow}</p>
             <h2 className={styles.partTitle}>{copy.addonPage.title}</h2>
             <p className={styles.partIntro} data-wide="">{copy.addonPage.intro}</p>
-            <ItemCards items={doc.addon} showQty="many" mode={mode} />
+            <ItemCards items={doc.addon} showQty="many" mode={mode} colour={doc.colourLine} />
             <div className={styles.priceStrip}>
               <div>
                 <p className={styles.stripLabel}>{copy.addonPage.priceStripEssentialLabel}</p>
@@ -272,29 +267,46 @@ export default function ProposalDocument({ doc, mode = "screen", chosen = null, 
             </div>
           </>
         ) : null}
-        <h2 className={styles.sectionHeading} data-tight={hasAddon ? "" : undefined}>What happens next</h2>
-        <ol className={styles.steps}>
-          {copy.whatHappensNext.map((step, index) => (
-            <li key={step.title}>
-              <span className={styles.stepNumber} aria-hidden="true">{index + 1}</span>
-              <h3 className={styles.stepTitle}>{step.title}</h3>
-              {step.body ? <p className={styles.stepBody}>{step.body}</p> : null}
-            </li>
-          ))}
-        </ol>
-        <div className={styles.payment}>
-          {copy.paymentTerms.map((term, index) => (
-            <p key={index}>
-              {index === 0 ? <strong>{copy.paymentHeading}. </strong> : null}
-              {term}
-            </p>
-          ))}
-        </div>
-        {copy.closing ? <p className={styles.closing}>{copy.closing}</p> : null}
-        {copy.signoff ? <p className={styles.signoff}>{copy.signoff}</p> : null}
-        <p className={styles.disclaimer} data-testid={`${idPrefix}-disclaimer`}>{doc.disclaimer}</p>
+        {pages === 3 ? <NextSteps doc={doc} tight={hasAddon} idPrefix={idPrefix} /> : null}
         <PageFooter doc={doc} page={3} />
       </section>
+      {pages === 4 ? (
+        <section className={styles.page} data-testid={`${idPrefix}-page-4`} aria-label="Page 4 of 4: What happens next">
+          <Header right={forLine} />
+          <NextSteps doc={doc} tight={false} idPrefix={idPrefix} />
+          <PageFooter doc={doc} page={4} />
+        </section>
+      ) : null}
     </div>
+  );
+}
+
+/** "What happens next", payment terms, closing and the disclaimer: the end of page 3, or page 4 on its own. */
+function NextSteps({ doc, tight, idPrefix }: { doc: ProposalDoc; tight: boolean; idPrefix: string }) {
+  const { copy } = doc;
+  return (
+    <>
+      <h2 className={styles.sectionHeading} data-tight={tight ? "" : undefined}>What happens next</h2>
+      <ol className={styles.steps}>
+        {copy.whatHappensNext.map((step, index) => (
+          <li key={step.title}>
+            <span className={styles.stepNumber} aria-hidden="true">{index + 1}</span>
+            <h3 className={styles.stepTitle}>{step.title}</h3>
+            {step.body ? <p className={styles.stepBody}>{step.body}</p> : null}
+          </li>
+        ))}
+      </ol>
+      <div className={styles.payment}>
+        {copy.paymentTerms.map((term, index) => (
+          <p key={index}>
+            {index === 0 ? <strong>{copy.paymentHeading}. </strong> : null}
+            {term}
+          </p>
+        ))}
+      </div>
+      {copy.closing ? <p className={styles.closing}>{copy.closing}</p> : null}
+      {copy.signoff ? <p className={styles.signoff}>{copy.signoff}</p> : null}
+      <p className={styles.disclaimer} data-testid={`${idPrefix}-disclaimer`}>{doc.disclaimer}</p>
+    </>
   );
 }

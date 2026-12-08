@@ -6,7 +6,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
-import { PROPOSAL_COMPONENT_KEYS } from "../../lib/proposals/components.ts";
+import { PROPOSAL_ITEM_KEYS } from "../../lib/proposals/components.ts";
 
 const url = process.env.REAL_API_DATABASE_URL ?? "";
 const host = (() => { try { return new URL(url).hostname; } catch { return ""; } })();
@@ -18,10 +18,8 @@ const psql = (sql) => execFileSync("psql", [url, "-v", "ON_ERROR_STOP=1", "-Atq"
 const quote = (value) => `'${String(value).replace(/'/g, "''")}'`;
 
 const entries = [
-  ...PROPOSAL_COMPONENT_KEYS.map((component) => ({ component, variant: null, unitPaise: 100_000 })),
-  { component: "angled-grab-bar", variant: "Left hand", unitPaise: 100_000 },
-  { component: "vertical-grab-bars", variant: "Short", unitPaise: 100_000 },
-  { component: "vertical-grab-bars", variant: "Long", unitPaise: 100_000 }
+  ...PROPOSAL_ITEM_KEYS.map((component) => ({ component, variant: null, unitPaise: 100_000 })),
+  { component: "angled-grab-bar", variant: "Left hand", unitPaise: 100_000 }
 ];
 psql(`INSERT INTO "ProposalPriceList" (id, version, entries, "fetchedAt") VALUES (${quote(randomUUID())}, 'e2e-synthetic-01', ${quote(JSON.stringify(entries))}::jsonb, now())
   ON CONFLICT (version) DO UPDATE SET entries = EXCLUDED.entries, "fetchedAt" = now();`);

@@ -21,6 +21,8 @@ export type Op =
   /** `expected`: the totals staff saw on the tablet; if the API prices differently, a queued share or accept
       for this proposal waits for staff to check the new price with the family. */
   | { kind: "save"; ref: string; draft: BuilderDraft; expected?: Totals | null }
+  /** The grab-bar colour alone (PATCH `{colour}`), on a draft or a shared proposal; never re-prices. */
+  | { kind: "colour"; ref: string; colour: string | null }
   | { kind: "share"; ref: string }
   | { kind: "accept"; ref: string; option: AcceptOption }
   | { kind: "lost"; ref: string; reason: LostReason; note: string };
@@ -59,6 +61,7 @@ export type OpResult =
 export type Executors = {
   /** `create`: with no server id yet, the create to send (then `draft` is saved over it if newer). */
   save: (serverId: string | null, draft: BuilderDraft, key: string, create?: CreateAttempt | null) => Promise<OpResult>;
+  colour: (serverId: string, colour: string | null, key: string) => Promise<OpResult>;
   share: (serverId: string, key: string) => Promise<OpResult>;
   accept: (serverId: string, option: AcceptOption, key: string) => Promise<OpResult>;
   lost: (serverId: string, reason: LostReason, note: string, key: string) => Promise<OpResult>;
@@ -78,6 +81,13 @@ export const PRICE_CHANGED = "The server priced this proposal differently from t
  * (only the latest draft matters), so a long offline session is one save, not hundreds.
  */
 export async function enqueue(store: OfflineStore, op: Op, now: () => number = Date.now, key: () => string = newItemKey): Promise<void> {
+  if (op.kind === "colour") {
+    const last = (await store.ops()).filter((queued) => queued.ref === op.ref).at(-1);
+    if (last && last.kind === "colour" && !last.error) {
+      await store.put({ ...last, colour: op.colour, queuedAt: now(), version: (last.version ?? 0) + 1 });
+      return;
+    }
+  }
   if (op.kind === "save") {
     const forRef = (await store.ops()).filter((queued) => queued.ref === op.ref);
     const last = forRef.at(-1);
@@ -142,6 +152,7 @@ export async function syncQueue(store: OfflineStore, executors: Executors, optio
     }
     try {
       result = op.kind === "save" ? await executors.save(known, op.draft, key, create)
+        : op.kind === "colour" ? await executors.colour(known!, op.colour, key)
         : op.kind === "share" ? await executors.share(known!, key)
         : op.kind === "accept" ? await executors.accept(known!, op.option, key)
         : await executors.lost(known!, op.reason, op.note, key);

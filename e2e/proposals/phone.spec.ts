@@ -50,7 +50,7 @@ test("@phone customer page: one column, trust chips in one row, cards photo-or-i
 
   // Component card: the visual (photo, or the line icon when none is published) on top at 16:9, then name + qty,
   // then the benefit line.
-  const card = page.getByTestId("doc-item-vertical-grab-bars");
+  const card = page.getByTestId("doc-item-angled-grab-bar");
   const visual = card.locator("img, [data-testid^=doc-item-icon-]").first();
   const box = (await visual.boundingBox())!;
   const cardBox = (await card.boundingBox())!;
@@ -60,7 +60,7 @@ test("@phone customer page: one column, trust chips in one row, cards photo-or-i
   const body = (await card.locator("p").last().boundingBox())!;
   expect(name.y).toBeGreaterThanOrEqual(box.y + box.height - 1);
   expect(body.y).toBeGreaterThan(name.y);
-  await expect(card).toContainText("× 2");
+  await expect(card).toContainText("× 1");
 
   // The full disclaimer at the end, 12 px, never collapsed; scrolled to the bottom it clears the sticky bar.
   const disclaimer = page.getByTestId("proposal-disclaimer");

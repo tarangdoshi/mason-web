@@ -6,6 +6,7 @@ import { proposalsEnabled } from "../../../../lib/proposals/flag";
 import { draftBody, draftProblem, overridePayload, type BuilderDraft, type OverrideInput } from "../../../../lib/proposals/builder";
 import { loadProposalContent } from "../../../../lib/proposals/content";
 import { lostProblem } from "../../../../lib/proposals/lost";
+import { isGrabBarColour } from "../../../../lib/proposals/components";
 import { ASK_ADMIN, codedMessage, idempotencyHeaders, isRetryable } from "../../../../lib/proposals/api-errors";
 import { buildProposalDoc, viewFromStaffProposal, type ProposalDoc, type StaffProposal } from "../../../../lib/proposals/document";
 
@@ -209,6 +210,24 @@ export async function acceptProposal(id: string, option: "essential" | "essentia
     return { ok: true, commercialCaseId: response.data.commercialCaseId, option };
   } catch (error) {
     return { ok: false, error: error instanceof ApiError ? message(error) : "The acceptance could not be recorded.", retryable: retryable(error) };
+  }
+}
+
+export type ColourResult = { ok: true } | { ok: false; error: string; retryable?: boolean };
+
+/** Saves only the grab-bar colour (PATCH `{colour}`; mason-api #58): allowed on a draft or a SHARED proposal, keeps the
+    share link and never re-prices, so an admin override stays. null = "to be chosen". Fixed once accepted. */
+export async function setProposalColour(id: string, colour: string | null, key?: string | null): Promise<ColourResult> {
+  const auth = await session();
+  if ("error" in auth) return { ok: false, error: auth.error ?? "Unavailable." };
+  if (!UUID.test(id)) return { ok: false, error: "Save the proposal first." };
+  if (colour !== null && !isGrabBarColour(colour)) return { ok: false, error: "Choose Black, Gold, Rose Gold or Silver." };
+  try {
+    await apiFetch(`/api/v1/internal/proposals/${id}`, { method: "PATCH", token: auth.token, body: { colour }, headers: idempotencyHeaders(key, "colour") });
+    return { ok: true };
+  } catch (error) {
+    if (error instanceof ApiError && error.code === "NOT_DRAFT") return { ok: false, error: "The colour can no longer be changed: this proposal was accepted or closed." };
+    return { ok: false, error: error instanceof ApiError ? message(error) : "The colour could not be saved.", retryable: retryable(error) };
   }
 }
 

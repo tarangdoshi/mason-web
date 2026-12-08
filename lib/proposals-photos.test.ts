@@ -2,10 +2,10 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { componentSeeds, templateSeed } from "../content/proposals/seed";
-import { defaultAlt, documentIds, jpegSize, MIN_SHORT_SIDE, overLimit, parsePhotoFilename, planImport, resolvePhotoKey, sha256 } from "../scripts/proposals-import-photos";
-import { canonicalName, LONG_SIDE_MAX, mapDriveFile, SOURCE_ORDER } from "../scripts/proposals-prepare-photos";
+import { defaultAlt, documentIds, jpegSize, MIN_SHORT_SIDE, NEW_DOCUMENT_KEYS, overLimit, parsePhotoFilename, planImport, resolvePhotoKey, sha256 } from "../scripts/proposals-import-photos";
+import { canonicalName, leadOrder, LONG_SIDE_MAX, mapDriveFile, RETAG, SOURCE_ORDER } from "../scripts/proposals-prepare-photos";
 import { componentsFrom, withPublishedPhotos } from "./proposals/content";
-import { buildProposalDoc, componentPhoto, type ProposalView } from "./proposals/document";
+import { buildProposalDoc, cardBody, componentPhoto, documentPages, type ProposalView } from "./proposals/document";
 import { offlinePhotoUrls } from "./proposals/pdf";
 import { choosePhoto, croppedUrl, PHONE_CROP, photoCandidates, PORTRAIT_CROP } from "./proposals/photos";
 
@@ -64,7 +64,7 @@ test("document: each item carries both crops and the alt text; the proposal's gr
   const view: ProposalView = {
     displayName: "Mrs Example", proposalDate: null, rooms: 1, status: "shared", totals: { essentialPaise: 2_499_900, addonPaise: null },
     items: ["vertical-grab-bars", "two-way-lock", "shower-stool"].map((component) => ({ component, state: "recommended", tier: "essential", qty: 1, variant: null, complimentary: false })),
-    grabBarColour: "gold"
+    colour: "gold"
   };
   const doc = buildProposalDoc(view, content);
   const bars = doc.essential.find((item) => item.key === "vertical-grab-bars")!;
@@ -74,7 +74,7 @@ test("document: each item carries both crops and the alt text; the proposal's gr
   assert.equal(doc.essential.find((item) => item.key === "two-way-lock")!.photoAlt, "Lock");
   const stool = doc.essential.find((item) => item.key === "shower-stool")!;
   assert.deepEqual([stool.photoUrl, stool.photoPhoneUrl, stool.photoAlt], [null, null, ""]);
-  assert.equal(buildProposalDoc({ ...view, grabBarColour: null }, content).essential[0].photoAlt, "Black bar");
+  assert.equal(buildProposalDoc({ ...view, colour: null }, content).essential[0].photoAlt, "Black bar");
   // The older single-photo shape still works.
   assert.equal(componentPhoto({ photoUrl: SANITY }).photoUrl, `${SANITY}?w=240&h=320&fit=crop`);
 });
@@ -208,13 +208,31 @@ test("import: document found by key (any id) before upload; createIfNotExists; w
   assert.ok(script.indexOf("const target = ids.get(key)") < script.indexOf("assets.upload("), "the document is checked before any upload");
 });
 
-test("import: JPEG fill bytes before a marker are skipped; the 7 Dec proposal's short/long grab bars map to vertical-grab-bars", () => {
+test("import: JPEG fill bytes are skipped; the 7 Dec proposal's short/long grab bars map to the Long/Short items (mason-api #58)", () => {
   const plain = jpeg(1200, 1600);
   const filled = Uint8Array.from([...plain.slice(0, 2), 0xff, 0xff, ...plain.slice(2)]);
   assert.deepEqual(jpegSize(filled), { width: 1200, height: 1600 });
-  assert.equal(resolvePhotoKey("vertical-grab-bar-short"), "vertical-grab-bars");
-  assert.equal(resolvePhotoKey("vertical-grab-bar-long"), "vertical-grab-bars");
-  assert.deepEqual(parsePhotoFilename("vertical-grab-bar-long_gold_install_01.jpg"), { key: "vertical-grab-bars", colour: "gold", kind: "install", index: 1 });
+  assert.equal(resolvePhotoKey("vertical-grab-bar-short"), "short-vertical-grab-bar");
+  assert.equal(resolvePhotoKey("vertical-grab-bar-long"), "long-vertical-grab-bar");
+  assert.deepEqual(parsePhotoFilename("vertical-grab-bar-long_gold_install_01.jpg"), { key: "long-vertical-grab-bar", colour: "gold", kind: "install", index: 1 });
+  assert.deepEqual(parsePhotoFilename("short-vertical-grab-bar_black_product_02.jpg"), { key: "short-vertical-grab-bar", colour: "black", kind: "product", index: 2 });
+  assert.deepEqual(parsePhotoFilename("vertical-grab-bars_rose_gold_scene_01.jpg"), { key: "vertical-grab-bars", colour: "rose_gold", kind: "scene", index: 1 });
+  assert.match(defaultAlt({ key: "vertical-grab-bars", colour: null, kind: "scene", index: 1 }), /whole bathroom/);
+});
+
+test("import: a Long/Short photo with no document plans a new DRAFT document; other keys still need one", () => {
+  assert.deepEqual([...NEW_DOCUMENT_KEYS].sort(), ["long-vertical-grab-bar", "short-vertical-grab-bar"]);
+  const files = [
+    { file: "long-vertical-grab-bar_black_product_01.jpg", bytes: jpeg(800, 1200) },
+    { file: "two-way-lock_product_01.jpg", bytes: Uint8Array.from([...jpeg(800, 1200), 1]) }
+  ];
+  const plan = planImport(files, new Map(), new Set(["vertical-grab-bars"]));
+  const long = plan.find((row) => row.file.startsWith("long"))!;
+  assert.equal(long.action, "upload");
+  assert.equal(long.action === "upload" && long.newDocument, true);
+  assert.equal(plan.find((row) => row.file.startsWith("two"))!.action, "reject");
+  const known = planImport(files.slice(0, 1), new Map(), new Set(["long-vertical-grab-bar"]))[0];
+  assert.equal(known.action === "upload" && known.newDocument, undefined);
 });
 
 test("prepare: the CTO's prefix map; DNU*, IMG_*, *About* and unmapped files skipped; kind and colour from the name", () => {
@@ -265,16 +283,73 @@ test("source order: from-catalogue → from-proposal → Drive decides the lead 
   assert.match(prepare, /class="px"/, "the contact sheet shows each photo's pixel size");
 });
 
-test("A4 fit: regular holds 6 essential + 2 add-on cards; 5–6 add-ons use the 42×56 card, never on phones", () => {
+test("add-on cards: 3–4 compact 60×80 on page 3; 5+ continue onto a 4th page at 60×80; no 42×56 card (CTO, 8 Dec)", () => {
   const css = read("components/proposals/proposal-document.module.css");
-  assert.match(css, /\.doc\[data-mode="a4"\] \.itemGrid\[data-many\] \.itemPhoto,[\s\S]*?width: 42px;\s*height: 56px;/);
-  assert.match(css, /@media \(min-width: 431px\) \{\s*\.doc\[data-mode="screen"\] \.itemGrid\[data-many\]/);
-  assert.match(read("components/proposals/ProposalDocument.tsx"), /const ADDON_CARDS_PER_TWO_ROWS = 4;/);
+  assert.doesNotMatch(css, /data-many|width: 42px/);
+  assert.doesNotMatch(read("components/proposals/ProposalDocument.tsx"), /data-many|ADDON_CARDS_PER_TWO_ROWS/);
   assert.match(read("lib/proposals/document.ts"), /REGULAR_MAX_ADDON_CARDS = 2;/);
+  const addon = (n: number) => ({ addon: Array.from({ length: n }, () => ({})) }) as never;
+  assert.deepEqual([0, 2, 4, 5, 6, 12].map((n) => documentPages(addon(n))), [3, 3, 3, 4, 4, 4]);
+});
+
+test("lead photo: within a colour and kind the largest short side; scene photos are never a card photo (CTO, 8 Dec)", () => {
+  const photos = [
+    lib("small", { colour: "black", width: 480, height: 640 }),
+    lib("big", { colour: "black", width: 1600, height: 1200 }),
+    lib("scene", { colour: "black", kind: "scene", width: 3000, height: 2000 }),
+    lib("install", { colour: "black", kind: "install", width: 4000, height: 4000 })
+  ];
+  assert.equal(choosePhoto(photos, null, "black")?.url, "big", "1200 short side beats 480; product before install still");
+  assert.equal(choosePhoto([lib("a", { width: 900, height: 900 }), lib("b", { width: 1200, height: 900 })], null)?.url, "a", "equal short side: array order");
+  assert.equal(choosePhoto([lib("a"), lib("b", { width: 900, height: 1200 })], null)?.url, "b", "unknown size counts as 0");
+  assert.equal(choosePhoto([lib("only-scene", { kind: "scene" })], { url: "site", alt: "" })?.url, "site");
+  assert.ok(!photoCandidates(photos, null).some((photo) => photo.url === "scene"));
+  assert.match(read("lib/proposals/content.ts"), /"width": coalesce\(image\.asset->metadata\.dimensions\.width/);
+});
+
+test("prepare: lead-first numbering by short side, source order breaking ties; the rose-gold whole-bathroom shot is a scene", () => {
+  const order = leadOrder([
+    { key: "folding-bar", colour: null, kind: "product", width: 317, height: 480, sourceRank: 0 },
+    { key: "angled-grab-bar", colour: null, kind: "product", width: 800, height: 600, sourceRank: 1 },
+    { key: "folding-bar", colour: null, kind: "product", width: 1500, height: 2000, sourceRank: 2 },
+    { key: "folding-bar", colour: null, kind: "product", width: 2000, height: 1500, sourceRank: 3 },
+    { key: "folding-bar", colour: null, kind: "install", width: 2000, height: 2000, sourceRank: 4 }
+  ]);
+  assert.deepEqual(order, [2, 3, 0, 1, 4]);
+  assert.equal(RETAG["from-catalogue/vertical-grab-bars_rose_gold_install_01"], "scene");
 });
 
 test("offline: the service worker caches same-origin website photos fetched by precache/inline (no image destination)", () => {
   const sw = read("public/proposals-sw.js");
   assert.match(sw, /sameOrigin && !url\.pathname\.startsWith\("\/_next\/"\) && \/\\\.\(jpe\?g\|png\|webp\|avif\)\$\/i\.test\(url\.pathname\)/);
   assert.match(read("scripts/proposals-prepare-photos.ts"), /is not empty\. Delete it/);
+});
+
+test("document: Long/Short items show their own names, fall back to the vertical grab bars copy and photos, and say the colour", () => {
+  const content = {
+    template: templateSeed,
+    components: {
+      ...Object.fromEntries(Object.entries(componentSeeds).map(([key, seed]) => [key, { benefitLine: seed.benefitLine }])),
+      "vertical-grab-bars": { benefitLine: "Canonical line", photos: [lib(SANITY, { colour: "gold", alt: "Gold bar" })] },
+      "short-vertical-grab-bar": { benefitLine: null, photos: [lib(SANITY.replace("abc", "short"), { alt: "Short bar" })] }
+    }
+  };
+  const row = (component: string, tier: "essential" | "addon" = "essential", qty = 1) => ({ component, state: "recommended" as const, tier, qty, variant: null, complimentary: false });
+  const view: ProposalView = {
+    displayName: "Mrs Example", proposalDate: null, rooms: 1, status: "shared", totals: { essentialPaise: 2_499_900, addonPaise: null },
+    items: [row("short-vertical-grab-bar", "essential", 2), row("long-vertical-grab-bar"), row("two-way-lock")], colour: null
+  };
+  const doc = buildProposalDoc(view, content);
+  assert.deepEqual(doc.essential.map((item) => [item.key, item.name, item.qty]), [["long-vertical-grab-bar", "Long vertical grab bar", 1], ["short-vertical-grab-bar", "Short vertical grab bar", 2], ["two-way-lock", "Two-way lock", 1]]);
+  const [long, short, lock] = doc.essential;
+  assert.equal(long.photoAlt, "Gold bar", "no own photos: the canonical's");
+  assert.equal(short.photoAlt, "Short bar", "own photos first");
+  assert.equal(short.benefit, "Canonical line", "no own copy: the canonical's");
+  assert.equal(long.iconKey, "vertical-grab-bars");
+  assert.equal(doc.colourLine, "Colour: to be chosen");
+  assert.equal(cardBody(long, doc.colourLine), "Colour: to be chosen. Canonical line");
+  assert.equal(cardBody(lock, doc.colourLine), lock.benefit ?? "");
+  assert.equal(buildProposalDoc({ ...view, colour: "rose_gold" }, content).colourLine, "Colour: Rose Gold");
+  assert.equal(buildProposalDoc({ ...view, items: [row("two-way-lock")] }, content).colourLine, null, "no grab bar: no colour line");
+  assert.deepEqual(doc.missingBenefitLines.includes("Short vertical grab bar"), false);
 });

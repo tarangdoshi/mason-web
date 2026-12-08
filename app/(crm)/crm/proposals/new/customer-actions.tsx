@@ -242,6 +242,9 @@ export default function CustomerActions({
       return;
     }
     onShared();
+    // Shared: the proposal stays locked by `shared`; the share itself is over, so Accept, Lost and the colour (allowed
+    // on a shared proposal) are usable again without a reload.
+    onSharing(false);
     setNote(result.zohoNote ?? null);
     if (!fonts.current && fontSample.current) fonts.current = prepareFonts(fontSample.current).catch(() => "");
     const sharedDoc = await inlinePhotos(result.doc);

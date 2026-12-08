@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { PROPOSAL_COMPONENTS } from "../../../../../lib/proposals/components";
+import { colourLine, GRAB_BAR_COLOUR_LABELS, GRAB_BAR_COLOURS, isGrabBar, itemName, optionHasGrabBar, type GrabBarColour } from "../../../../../lib/proposals/components";
 import {
   DISPLAY_NAME_MAX,
   OVERRIDE_REASON_MAX,
@@ -17,6 +17,7 @@ import {
   formatRupees,
   initialItems,
   pricingKey,
+  upgradeDraft,
   type BuilderDraft,
   type BuilderItem,
   type ItemState,
@@ -27,10 +28,10 @@ import { localDocument, OFFLINE_BUNDLE_PATH, isOfflineBundle, priceLocally, PRIC
 import { PRICE_LIST_ETAG_HEADER } from "../../../../../lib/proposals/price-list";
 import { clearOfflineData, kv, offlineStore } from "../../../../../lib/proposals/offline/idb";
 import { isLocalRef, newLocalRef, type AcceptOption, type CreateAttempt, type SyncEvent } from "../../../../../lib/proposals/offline/queue";
-import { ASK_ADMIN, newItemKey, onlineItemKey } from "../../../../../lib/proposals/api-errors";
+import { ASK_ADMIN, COLOUR_REQUIRED_MESSAGE, newItemKey, onlineItemKey } from "../../../../../lib/proposals/api-errors";
 import type { PricingResult } from "../../../../../lib/proposals/pricing";
 import type { LostReason } from "../../../../../lib/proposals/lost";
-import { acceptProposal, markProposalLost, overrideProposal, saveAndPriceProposal, shareProposal, type PriceResult, type DocumentResult, type AcceptResult, type ZohoNote } from "../actions";
+import { acceptProposal, markProposalLost, overrideProposal, saveAndPriceProposal, setProposalColour, shareProposal, type PriceResult, type DocumentResult, type AcceptResult, type ZohoNote } from "../actions";
 import { AcceptPanel, LostPanel, SyncBadge } from "./decision-panels";
 import CustomerActions from "./customer-actions";
 import { useOfflineQueue } from "./use-offline-queue";
@@ -62,7 +63,7 @@ const OWNER_KEY = "owner";
 
 export default function ProposalBuilder({ isAdmin, initialZohoLeadId, today, staffId }: { isAdmin: boolean; initialZohoLeadId: string; today: string; staffId: string }) {
   const router = useRouter();
-  const [draft, setDraft] = useState<BuilderDraft>({ zohoLeadId: initialZohoLeadId, displayName: "", proposalDate: today, rooms: 1, items: initialItems() });
+  const [draft, setDraft] = useState<BuilderDraft>({ zohoLeadId: initialZohoLeadId, displayName: "", proposalDate: today, rooms: 1, items: initialItems(), colour: null });
   // Server id once the API has the draft. `ref` names the proposal in the offline queue: the server id, or a
   // local id for a draft first saved with no signal (mapped to the server id when it syncs).
   const [proposalId, setProposalId] = useState<string | null>(null);
@@ -86,6 +87,9 @@ export default function ProposalBuilder({ isAdmin, initialZohoLeadId, today, sta
   const [notice, setNotice] = useState<string | null>(null);
   const [online, setOnline] = useState(true);
   const [bundle, setBundle] = useState<OfflineBundle | null>(null);
+  // The grab-bar colour is saved on its own (PATCH {colour}), also once shared; true while that save is running.
+  const [colourSaving, setColourSaving] = useState(false);
+  const [colourError, setColourError] = useState<string | null>(null);
   const locked = shared || sharing || accepted !== null || lost !== null || deciding;
 
   // One pricing request at a time; edits made meanwhile are priced as soon as it returns.
@@ -182,7 +186,7 @@ export default function ProposalBuilder({ isAdmin, initialZohoLeadId, today, sta
         if (ops.length && !cancelled) {
           refRef.current = open.ref;
           setRef(open.ref);
-          setDraft(open.draft);
+          setDraft(upgradeDraft(open.draft));
           setLocal(open.local);
           setShared(open.shared);
           setAccepted(open.accepted);
@@ -404,6 +408,8 @@ export default function ProposalBuilder({ isAdmin, initialZohoLeadId, today, sta
     // An agent may accept at the computed price on their own lead (the API checks the assignment); an overridden
     // price needs an admin: refuse before sharing anything.
     if (!isAdmin && override) return ASK_ADMIN;
+    // A grab bar cannot be installed without its colour (mason-api 422 COLOUR_REQUIRED): refuse before sharing anything.
+    if (!latestDraft.current.colour && optionHasGrabBar(toItems(latestDraft.current), option)) return COLOUR_REQUIRED_MESSAGE;
     setDeciding(true);
     try {
       let sharedNow = shared;
@@ -476,11 +482,46 @@ export default function ProposalBuilder({ isAdmin, initialZohoLeadId, today, sta
     }
   }, [enqueue, sync]);
 
+  /** Sets the grab-bar colour. Before the first save it goes with the create; after that it is saved on its own
+      (PATCH {colour}: a draft or a shared proposal, never re-priced), or queued with no signal. */
+  const changeColour = useCallback(async (colour: GrabBarColour | null) => {
+    const previous = latestDraft.current.colour ?? null;
+    if (colour === previous) return;
+    setColourError(null);
+    setDraft((current) => ({ ...current, colour }));
+    const proposalRef = refRef.current ?? idRef.current;
+    if (!proposalRef) return;
+    setColourSaving(true);
+    try {
+      let colourKey: string | undefined;
+      if (!queueModeRef.current && idRef.current) {
+        try {
+          colourKey = newItemKey();
+          const result = await setProposalColour(idRef.current, colour, onlineItemKey(colourKey));
+          if (result.ok) return;
+          if (!result.retryable) {
+            setDraft((current) => ({ ...current, colour: previous }));
+            setColourError(result.error);
+            return;
+          }
+        } catch {
+          setOnline(false);
+        }
+      }
+      await enqueue({ kind: "colour", ref: proposalRef, colour }, colourKey);
+      void sync();
+    } finally {
+      setColourSaving(false);
+    }
+  }, [enqueue, sync]);
+
   const update = (patch: Partial<BuilderDraft>) => setDraft((current) => ({ ...current, ...patch }));
   const updateItem = (index: number, patch: Partial<BuilderItem>) =>
     setDraft((current) => ({ ...current, items: current.items.map((item, i) => (i === index ? { ...item, ...patch } : item)) }));
 
   const recommended = draft.items.filter((item) => item.state === "recommended");
+  const grabBarsListed = recommended.some((item) => isGrabBar(item.component));
+  const colourLocked = accepted !== null || lost !== null || deciding || sharing;
   const addonCount = recommended.filter((item) => item.tier === "addon").length;
   const essentialShown = override?.essentialPaise ?? totals?.essentialPaise ?? null;
   const addonShown = override?.addonPaise ?? totals?.addonPaise ?? null;
@@ -539,7 +580,7 @@ export default function ProposalBuilder({ isAdmin, initialZohoLeadId, today, sta
         </div>
         <ol className={styles.componentList}>
           {draft.items.map((item, index) => {
-            const name = PROPOSAL_COMPONENTS[index].name;
+            const name = itemName(item.component) ?? item.component;
             const priced = item.state === "recommended";
             return (
               <li key={item.component} className={styles.componentRow} data-state={item.state} data-testid={`component-${item.component}`}>
@@ -599,6 +640,29 @@ export default function ProposalBuilder({ isAdmin, initialZohoLeadId, today, sta
           })}
         </ol>
       </section>
+
+      {grabBarsListed || draft.colour ? (
+        // Outside the locked panels: the colour can still be chosen once the proposal is shared (until Accept).
+        <section className={`${styles.panel} ${styles.colourPanel}`} aria-labelledby="proposal-colour" inert={colourLocked} data-testid="colour-panel">
+          <div className={styles.panelHead}>
+            <h3 id="proposal-colour">Grab-bar colour</h3>
+            <p data-testid="colour-line">{colourLine(draft.colour)}</p>
+          </div>
+          <fieldset className={styles.segmented} disabled={colourLocked}>
+            <legend className={styles.srOnly}>Grab-bar colour, for every grab bar on this proposal</legend>
+            {[null, ...GRAB_BAR_COLOURS].map((value) => (
+              <label key={value ?? "none"} className={styles.segment}>
+                <input type="radio" name="grab-bar-colour" value={value ?? ""} checked={(draft.colour ?? null) === value} onChange={() => void changeColour(value)} />
+                <span>{value ? GRAB_BAR_COLOUR_LABELS[value] : "To be chosen"}</span>
+              </label>
+            ))}
+          </fieldset>
+          <small className={styles.colourHint}>
+            {colourSaving ? "Saving the colour…" : "One colour for every grab bar. It does not change the price. Optional to share; needed before the customer accepts."}
+          </small>
+          {colourError ? <p className={styles.error} role="alert" data-testid="colour-error">{colourError}</p> : null}
+        </section>
+      ) : null}
 
       {/* Phones (≤ 430 px): a slim totals bar stays at the bottom while ticking the checklist with one thumb. It sits
           just before the full totals, so it scrolls away once they come into view (never two copies on screen). */}
@@ -665,7 +729,7 @@ export default function ProposalBuilder({ isAdmin, initialZohoLeadId, today, sta
         <CustomerActions
           proposalId={proposalId ?? ref}
           ready={priced && lost === null}
-          version={`${key}|${override?.essentialPaise ?? ""}|${override?.addonPaise ?? ""}|${roundsDone}|${queueMode ? "local" : "server"}`}
+          version={`${key}|${draft.colour ?? ""}|${override?.essentialPaise ?? ""}|${override?.addonPaise ?? ""}|${roundsDone}|${queueMode ? "local" : "server"}`}
           shared={shared}
           queueMode={queueMode}
           offlineDoc={offlineDoc}
@@ -691,7 +755,7 @@ export default function ProposalBuilder({ isAdmin, initialZohoLeadId, today, sta
               addonPaise={addonShown}
               shared={shared}
               blockedReason={!isAdmin && override ? ASK_ADMIN : null}
-              busy={deciding || sharing}
+              busy={deciding || sharing || colourSaving}
               onAccept={accept}
             />
           ) : null}
@@ -701,6 +765,11 @@ export default function ProposalBuilder({ isAdmin, initialZohoLeadId, today, sta
       ) : null}
     </div>
   );
+}
+
+/** The draft's lines as the API checks them for Accept (complimentary is set by the API's copy; the web sends none). */
+function toItems(draft: BuilderDraft) {
+  return upgradeDraft(draft).items.map((item) => ({ component: item.component, state: item.state, tier: item.tier }));
 }
 
 function AdminOverride({ proposalId, priced, hasAddon, onApplied }: { proposalId: string | null; priced: boolean; hasAddon: boolean; onApplied: (override: Override) => void }) {

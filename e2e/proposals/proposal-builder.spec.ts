@@ -36,7 +36,7 @@ test("agent builds a proposal with live totals and never sees the override", asy
   await signIn(page, "agent");
   await page.goto("/crm/proposals/new");
   await expect(page.getByRole("heading", { name: "New proposal" })).toBeVisible();
-  await expect(page.locator("[data-testid^=component-]")).toHaveCount(14);
+  await expect(page.locator("[data-testid^=component-]")).toHaveCount(15); // 14 components, vertical grab bars as Long + Short
   await expect(page.getByTestId("total-essential")).toContainText("—");
 
   // A slowly typed Zoho Lead ID is never saved half-way: nothing is written until staff press Save.
@@ -49,14 +49,16 @@ test("agent builds a proposal with live totals and never sees the override", asy
   await expect(page.getByTestId("total-essential")).toContainText("₹24,999");
   expect((await writes(page))[0]).toMatchObject({ method: "POST", path: "/api/v1/internal/proposals", body: { zohoLeadId: "1234567890" } });
   await expect(page.getByLabel("Zoho Lead ID")).toHaveAttribute("readonly", "");
-  await expect(page.getByTestId("qty-vertical-grab-bars")).toHaveText("3");
+  await expect(page.getByTestId("qty-long-vertical-grab-bar")).toHaveText("1");
+  await expect(page.getByTestId("qty-short-vertical-grab-bar")).toHaveText("2");
   await expect(page.getByTestId("qty-drainage-solution")).toHaveText("4");
   await expect(page.getByTestId("total-addon")).toContainText("No add-ons");
   await expect(page.getByTestId("rooms-line")).toHaveText("Covers 1 bathroom. Other rooms: quoted after inspection.");
   await expect(page.getByTestId("admin-override")).toHaveCount(0);
 
   const row = (key: string) => page.getByTestId(`component-${key}`);
-  await row("vertical-grab-bars").getByRole("radio", { name: "Declined", exact: true }).check();
+  await row("long-vertical-grab-bar").getByRole("radio", { name: "Declined", exact: true }).check();
+  await row("short-vertical-grab-bar").getByRole("radio", { name: "Declined", exact: true }).check();
   await row("folding-bar").getByRole("radio", { name: "Already present", exact: true }).check();
   await row("angled-grab-bar").getByRole("button", { name: /^More / }).click();
   await row("angled-grab-bar").getByPlaceholder("Variant (optional)").fill("Left hand");
@@ -66,14 +68,16 @@ test("agent builds a proposal with live totals and never sees the override", asy
   await expect(page.getByTestId("total-essential")).toContainText("₹20,999");
   await expect(page.getByTestId("total-addon")).toContainText("₹21,999");
   await expect(page.getByTestId("rooms-line")).toHaveText("Covers 2 bathrooms. Other rooms: quoted after inspection.");
-  await expect(row("vertical-grab-bars").getByRole("button", { name: /^More / })).toBeHidden();
+  await expect(row("long-vertical-grab-bar").getByRole("button", { name: /^More / })).toBeHidden();
 
   // Rooms do not change the mock price, so the totals can settle before the rooms edit is saved: wait for it.
   await expect.poll(async () => (await lastPriced(page)).rooms).toBe(2);
   const sent = await lastPriced(page);
   const byKey = Object.fromEntries(sent.items.map((item) => [item.component, item]));
-  expect(sent.items).toHaveLength(14);
-  expect(byKey["vertical-grab-bars"].state).toBe("declined");
+  expect(sent.items).toHaveLength(15);
+  expect(byKey["long-vertical-grab-bar"].state).toBe("declined");
+  expect(byKey["short-vertical-grab-bar"].state).toBe("declined");
+  expect(byKey["vertical-grab-bars"]).toBeUndefined();
   expect(byKey["folding-bar"].state).toBe("present");
   expect(byKey["angled-grab-bar"]).toMatchObject({ qty: 2, variant: "Left hand", tier: "essential" });
   expect(byKey["two-way-lock"].tier).toBe("addon");

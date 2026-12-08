@@ -2,18 +2,21 @@ import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { PROPOSAL_COMPONENT_KEYS, proposalComponentName } from "../lib/proposals/components";
+import { itemName, PROPOSAL_COMPONENT_KEYS, PROPOSAL_ITEM_KEYS } from "../lib/proposals/components";
 import { PHOTO_COLOURS, type PhotoColour, type PhotoKind } from "../lib/proposals/photos";
 
 /* `pnpm proposals:import-photos <folder> [--apply]` (CTO, 7 Dec).
-   Files: <component-key>[_<colour>]_<product|install>_<nn>.jpg, e.g. vertical-grab-bars_black_product_01.jpg.
+   Files: <component-key>[_<colour>]_<product|install|scene>_<nn>.jpg, e.g. vertical-grab-bars_black_product_01.jpg.
+   "scene" (a whole bathroom) is stored but never used as a card photo. The key is one of the 14 components or a
+   proposal item (long-/short-vertical-grab-bar, mason-api #58); for those two a DRAFT document (key and approved
+   name only) is created when there is none: the CTO adds the copy and publishes.
    Uploads each photo and appends it to the matching componentLibrary document as a DRAFT (`drafts.componentLibrary-
    <key>`, created from the published one when there is no draft). Nothing is ever published: review in Studio.
    Dry run by default (reads only). Refuses unknown component keys, unknown colours and any file under 300 px on its
    short side (CTO, 7 Dec: some catalogue crops are 317–480 px); skips a file whose SHA-256 is already on the
    document (or earlier in the folder). Photos are appended in the order of the folder's `.import-order` file when
    there is one (written by proposals:prepare-photos: from-catalogue → from-proposal → Drive), else by name; within
-   the same colour and kind, the first one appended is the lead photo.
+   the same colour and kind the page leads with the largest short side (prepare-photos orders the folder that way).
    Token: ~/.mason-private/sanity-editor-token (never printed). */
 
 export const MIN_SHORT_SIDE = 300;
@@ -25,23 +28,28 @@ const TOKEN_FILE = path.join(os.homedir(), ".mason-private", "sanity-editor-toke
 
 export type ParsedName = { key: string; colour: PhotoColour | null; kind: PhotoKind; index: number };
 
-const NAME = /^([a-z0-9]+(?:-[a-z0-9]+)*)(?:_([a-z_]+?))?_(product|install)_(\d{2,3})\.jpe?g$/i;
+const NAME = /^([a-z0-9]+(?:-[a-z0-9]+)*)(?:_([a-z_]+?))?_(product|install|scene)_(\d{2,3})\.jpe?g$/i;
 
-/* The approved 7 Dec proposal names the two grab-bar lengths separately. Until the api lane adds split Long/Short
-   components, both map to vertical-grab-bars; once a split key exists in PROPOSAL_COMPONENT_KEYS it is used as is. */
-const KEY_ALIASES: Record<string, string> = { "vertical-grab-bar-short": "vertical-grab-bars", "vertical-grab-bar-long": "vertical-grab-bars" };
+/** Keys a photo can belong to: the 14 components and the proposal items (Long/Short vertical grab bar). */
+export const PHOTO_KEYS: ReadonlySet<string> = new Set<string>([...PROPOSAL_COMPONENT_KEYS, ...PROPOSAL_ITEM_KEYS]);
+/** Item keys with no seeded componentLibrary document: --apply creates a draft for them. */
+export const NEW_DOCUMENT_KEYS: ReadonlySet<string> = new Set(PROPOSAL_ITEM_KEYS.filter((key) => !(PROPOSAL_COMPONENT_KEYS as readonly string[]).includes(key)));
+
+/* The approved 7 Dec proposal names the two grab-bar lengths "vertical-grab-bar-short/long": since mason-api #58 they
+   are the Long/Short items (not vertical-grab-bars). */
+const KEY_ALIASES: Record<string, string> = { "vertical-grab-bar-short": "short-vertical-grab-bar", "vertical-grab-bar-long": "long-vertical-grab-bar" };
 export function resolvePhotoKey(key: string): string {
-  if ((PROPOSAL_COMPONENT_KEYS as readonly string[]).includes(key)) return key;
+  if (PHOTO_KEYS.has(key)) return key;
   return KEY_ALIASES[key] ?? key;
 }
 
 /** The file name's parts, or why it is refused. */
 export function parsePhotoFilename(file: string): ParsedName | { error: string } {
   const match = NAME.exec(file);
-  if (!match) return { error: "name must be <component-key>[_<colour>]_<product|install>_<nn>.jpg" };
+  if (!match) return { error: "name must be <component-key>[_<colour>]_<product|install|scene>_<nn>.jpg" };
   const [, rawKey, rawColour, kind, nn] = match;
   const key = resolvePhotoKey(rawKey.toLowerCase());
-  if (!(PROPOSAL_COMPONENT_KEYS as readonly string[]).includes(key)) return { error: `unknown component key "${key}"` };
+  if (!PHOTO_KEYS.has(key)) return { error: `unknown component key "${key}"` };
   const colour = rawColour ? rawColour.toLowerCase() : null;
   if (colour !== null && !(PHOTO_COLOURS as readonly string[]).includes(colour)) return { error: `unknown colour "${colour}" (use ${PHOTO_COLOURS.join(", ")})` };
   return { key, colour: colour as PhotoColour | null, kind: kind.toLowerCase() as PhotoKind, index: Number(nn) };
@@ -79,14 +87,15 @@ export function overLimit(plan: PlanRow[], existingCounts: Map<string, number>):
 
 /** Default alt text; the CMO can refine it in Studio. */
 export function defaultAlt(parsed: ParsedName): string {
-  const name = proposalComponentName(parsed.key) ?? parsed.key;
+  const name = itemName(parsed.key) ?? parsed.key;
   const colour = parsed.colour ? `, ${parsed.colour.replace("_", " ")}` : "";
-  return `${name}${colour}${parsed.kind === "install" ? ", installed in a bathroom" : ""}`;
+  return `${name}${colour}${parsed.kind === "install" ? ", installed in a bathroom" : parsed.kind === "scene" ? ", in a whole bathroom" : ""}`;
 }
 
 export type FileInput = { file: string; bytes: Uint8Array };
 export type PlanRow =
-  | { file: string; action: "upload"; parsed: ParsedName; sha: string; width: number; height: number; alt: string }
+  /** `newDocument`: no componentLibrary document yet for this item key; --apply creates its draft. */
+  | { file: string; action: "upload"; parsed: ParsedName; sha: string; width: number; height: number; alt: string; newDocument?: boolean }
   | { file: string; action: "skip"; reason: string }
   | { file: string; action: "reject"; reason: string };
 
@@ -109,8 +118,9 @@ export function planImport(files: FileInput[], existingShas: Map<string, Set<str
       if (seen.has(sha)) return { file: input.file, action: "skip", reason: "duplicate of an earlier file in this folder" };
       seen.add(sha);
       if (existingShas.get(parsed.key)?.has(sha)) return { file: input.file, action: "skip", reason: "already on the component (same SHA-256)" };
-      if (documentKeys && !documentKeys.has(parsed.key)) return { file: input.file, action: "reject", reason: `no componentLibrary document for "${parsed.key}" (run pnpm proposals:seed first)` };
-      return { file: input.file, action: "upload", parsed, sha, width: size.width, height: size.height, alt: defaultAlt(parsed) };
+      const newDocument = Boolean(documentKeys && !documentKeys.has(parsed.key));
+      if (newDocument && !NEW_DOCUMENT_KEYS.has(parsed.key)) return { file: input.file, action: "reject", reason: `no componentLibrary document for "${parsed.key}" (run pnpm proposals:seed first)` };
+      return { file: input.file, action: "upload", parsed, sha, width: size.width, height: size.height, alt: defaultAlt(parsed), ...(newDocument ? { newDocument } : {}) };
     });
 }
 
@@ -181,7 +191,7 @@ async function main() {
   const plan = planImport(readFolder(folder), existing, client ? new Set(ids.keys()) : undefined, order);
   const label = { upload: apply ? "upload" : "would upload", skip: "skip", reject: "REJECT" } as const;
   for (const row of plan) {
-    const detail = row.action === "upload" ? `${row.parsed.key} · ${row.parsed.kind}${row.parsed.colour ? ` · ${row.parsed.colour}` : ""} · ${row.width}×${row.height}` : row.reason;
+    const detail = row.action === "upload" ? `${row.parsed.key} · ${row.parsed.kind}${row.parsed.colour ? ` · ${row.parsed.colour}` : ""} · ${row.width}×${row.height}${row.newDocument ? " · new draft document" : ""}` : row.reason;
     console.log(`${label[row.action].padEnd(12)} ${row.file}  (${detail})`);
   }
   const uploads = plan.filter((row): row is Extract<PlanRow, { action: "upload" }> => row.action === "upload");
@@ -198,7 +208,9 @@ async function main() {
   for (const row of uploads) byKey.set(row.parsed.key, [...(byKey.get(row.parsed.key) ?? []), row]);
   for (const [key, rows] of byKey) {
     // The document is found before anything is uploaded, so no asset is left unattached.
-    const target = ids.get(key);
+    const known = ids.get(key);
+    // A Long/Short item with no document yet: its draft is created below (fixed ID, key and approved name only).
+    const target = known ?? (NEW_DOCUMENT_KEYS.has(key) ? { publishedId: null, draftId: `drafts.componentLibrary-${key}` } : null);
     if (!target) {
       console.log(`No componentLibrary document for ${key} (run pnpm proposals:seed first); nothing uploaded for it.`);
       continue;
@@ -207,7 +219,7 @@ async function main() {
       client!.getDocument(target.draftId),
       target.publishedId ? client!.getDocument(target.publishedId) : Promise.resolve(undefined)
     ]);
-    if (!draft && !published) {
+    if (known && !draft && !published) {
       console.log(`The componentLibrary document for ${key} has gone; nothing uploaded for it.`);
       continue;
     }
@@ -225,6 +237,7 @@ async function main() {
       });
     }
     const transaction = client!.transaction();
+    if (!known) transaction.createIfNotExists({ _id: target.draftId, _type: "componentLibrary", key, name: itemName(key) ?? key, complimentary: false });
     if (!draft && published) {
       const { _rev, _updatedAt, _createdAt, ...copy } = published as Record<string, unknown>;
       void _rev; void _updatedAt; void _createdAt;
