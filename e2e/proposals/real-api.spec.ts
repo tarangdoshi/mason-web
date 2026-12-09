@@ -26,7 +26,7 @@ async function signIn(page: Page, who: "REAL_API_ADMIN" | "REAL_API_AGENT") {
 async function proposalsFor(request: APIRequestContext, lead: string, who: "REAL_API_ADMIN" | "REAL_API_AGENT" = "REAL_API_ADMIN") {
   const response = await request.get(`${API}/api/v1/internal/proposals?zohoLeadId=${lead}`, { headers: { authorization: `Bearer ${await token(request, who)}` } });
   expect(response.status()).toBe(200);
-  return (await response.json()).data as { id: string; status: string }[];
+  return (await response.json()).data as { id: string; status: string; colour?: string | null }[];
 }
 
 async function openControlled(page: Page) {
@@ -69,7 +69,7 @@ test("real api: offline build → price → Show family → share + accept (agen
   await page.getByTestId("colour-panel").getByRole("radio", { name: "Gold", exact: true }).check(); // Accept needs the grab-bar colour (mason-api #58)
   await page.getByTestId("accept-essential").click();
   await page.getByTestId("accept-confirm-yes").click();
-  await expect(page.getByTestId("sync-badge")).toHaveText("Waiting for signal: 3 items");
+  await expect(page.getByTestId("sync-badge")).toHaveText("Waiting for signal: 4 items"); // save, colour, share, accept
 
   await context.setOffline(false);
   await expect(page.getByTestId("sync-badge")).toHaveCount(0, { timeout: 90_000 });
@@ -77,6 +77,7 @@ test("real api: offline build → price → Show family → share + accept (agen
   const rows = await proposalsFor(page.request, leads().assigned);
   expect(rows).toHaveLength(1);
   expect(rows[0].status).toBe("ACCEPTED");
+  expect(rows[0].colour).toBe("gold");
 });
 
 test("real api: Lost made offline syncs to the real endpoint", async ({ page, context }) => {
