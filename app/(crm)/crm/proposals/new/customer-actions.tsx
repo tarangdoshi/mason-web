@@ -17,7 +17,8 @@ type ShareState =
   | { stage: "idle" }
   | { stage: "confirm" }
   | { stage: "working"; label: string }
-  | { stage: "ready"; url: string | null; file: File; canShareFiles: boolean };
+  /** `colour`: the grab-bar colour the PDF was made with. */
+  | { stage: "ready"; url: string | null; file: File; canShareFiles: boolean; colour: string | null };
 
 const SHARE_TEXT = "Here is your Mason Company proposal. The PDF is attached, and the link opens it online.";
 const SHARE_TEXT_NO_LINK = "Here is your Mason Company proposal. The PDF is attached.";
@@ -37,6 +38,7 @@ export default function CustomerActions({
   proposalId,
   ready,
   version,
+  colour = null,
   shared,
   queueMode = false,
   offlineDoc,
@@ -50,6 +52,8 @@ export default function CustomerActions({
   proposalId: string | null;
   ready: boolean;
   version: string;
+  /** The grab-bar colour: it can still change once shared, which makes a PDF already made out of date. */
+  colour?: string | null;
   shared: boolean;
   /** No signal (or earlier work still waiting): the document is built on the tablet and the share is queued. */
   queueMode?: boolean;
@@ -184,6 +188,7 @@ export default function CustomerActions({
 
   /** No signal: queue the share, make the PDF here; the link follows when the share syncs. */
   const queueShare = async (key?: string) => {
+    const sharedColour = colour;
     setError(null);
     onSharing(true);
     setShare({ stage: "working", label: "Making the PDF…" });
@@ -202,12 +207,18 @@ export default function CustomerActions({
       if (!loaded) throw new Error("no document");
       const file = await makePdf(loaded);
       const canShareFiles = typeof navigator.share === "function" && Boolean(navigator.canShare?.({ files: [file] }));
-      setShare({ stage: "ready", url: shareUrl, file, canShareFiles });
+      setShare({ stage: "ready", url: shareUrl, file, canShareFiles, colour: sharedColour });
     } catch {
       setShare({ stage: "idle" });
       setError("The share is queued, but the PDF could not be made. Tap Download PDF to try again.");
     }
   };
+
+  // The colour changed after the PDF was made (allowed on a shared proposal): that PDF is out of date, so the panel
+  // closes and "Share with customer" makes a new one.
+  useEffect(() => {
+    setShare((current) => (current.stage === "ready" && current.colour !== colour ? { stage: "idle" } : current));
+  }, [colour]);
 
   // A queued share synced: the customer link is now known.
   useEffect(() => {
@@ -217,6 +228,7 @@ export default function CustomerActions({
   const confirmShare = async () => {
     if (!proposalId) return;
     if (queueMode) return queueShare();
+    const sharedColour = colour;
     setError(null);
     onSharing(true); // lock the screen first: an edit made during the share would not be in what is shared
     setShare({ stage: "working", label: "Sharing…" });
@@ -255,7 +267,7 @@ export default function CustomerActions({
       const file = await makePdf(sharedDoc);
       const url = result.shareUrl;
       const canShareFiles = typeof navigator.share === "function" && Boolean(navigator.canShare?.({ files: [file] }));
-      setShare({ stage: "ready", url, file, canShareFiles });
+      setShare({ stage: "ready", url, file, canShareFiles, colour: sharedColour });
     } catch {
       setShare({ stage: "idle" });
       setError("Shared, but the PDF could not be made. Tap Share again to retry.");

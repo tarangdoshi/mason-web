@@ -21,8 +21,9 @@ export type Op =
   /** `expected`: the totals staff saw on the tablet; if the API prices differently, a queued share or accept
       for this proposal waits for staff to check the new price with the family. */
   | { kind: "save"; ref: string; draft: BuilderDraft; expected?: Totals | null }
-  /** The grab-bar colour alone (PATCH `{colour}`), on a draft or a shared proposal; never re-prices. */
-  | { kind: "colour"; ref: string; colour: string | null }
+  /** The grab-bar colour alone (PATCH `{colour}`), on a draft or a shared proposal; never re-prices. `previous`: the
+      colour before the first queued change (kept when later changes collapse into this op), put back on discard. */
+  | { kind: "colour"; ref: string; colour: string | null; previous?: string | null }
   | { kind: "share"; ref: string }
   | { kind: "accept"; ref: string; option: AcceptOption }
   | { kind: "lost"; ref: string; reason: LostReason; note: string };

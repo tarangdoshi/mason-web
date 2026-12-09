@@ -81,19 +81,20 @@ test("offline: build → price → Show family → PDF → share and accept queu
   await pdf.saveAs(pdfPath);
   expect((await import("node:fs")).readFileSync(pdfPath).subarray(0, 5).toString()).toBe("%PDF-");
 
-  // Share: queued; the PDF is ready now, the link follows once the share syncs.
-  await page.getByTestId("share-start").click();
-  await page.getByTestId("share-confirm-yes").click();
-  await expect(page.getByTestId("share-link-pending")).toBeVisible({ timeout: 30_000 });
-  await expect(badge).toHaveText("Waiting for signal: 2 items");
-
-  // Accept needs the grab-bar colour; chosen after the share (allowed on a shared proposal), queued too.
+  // Accept needs the grab-bar colour (refused before anything is queued); the colour alone is queued.
+  // (A colour chosen after sharing, which makes a new PDF, is covered online below.)
   await page.getByTestId("accept-addon").click();
   await page.getByTestId("accept-confirm-yes").click();
   await expect(page.getByTestId("accept-error")).toHaveText("Choose the grab-bar colour before accepting this option.");
   await page.getByRole("button", { name: "Cancel" }).click();
   await pickColour(page, "Gold");
   await expect(page.getByTestId("colour-line")).toHaveText("Colour: Gold");
+  await expect(badge).toHaveText("Waiting for signal: 2 items");
+
+  // Share: queued; the PDF is ready now, the link follows once the share syncs.
+  await page.getByTestId("share-start").click();
+  await page.getByTestId("share-confirm-yes").click();
+  await expect(page.getByTestId("share-link-pending")).toBeVisible({ timeout: 30_000 });
   await expect(badge).toHaveText("Waiting for signal: 3 items");
 
   // Customer accepts Essential + Add-on: queued too.
@@ -109,9 +110,9 @@ test("offline: build → price → Show family → PDF → share and accept queu
   await expect(badge).toHaveCount(0, { timeout: 45_000 });
   await expect(page.getByTestId("share-link")).toHaveValue(/\/p\/[A-Za-z0-9_-]{22}$/);
   await expect(page.getByTestId("open-payments-case")).toHaveAttribute("href", /^\/crm\/payments\/[0-9a-f-]{36}$/);
-  const expected = ["POST /api/v1/internal/proposals", "POST /api/v1/internal/proposals/:id/price", "POST /api/v1/internal/proposals/:id/share", "PATCH /api/v1/internal/proposals/:id", "POST /api/v1/internal/proposals/:id/accept"];
+  const expected = ["POST /api/v1/internal/proposals", "POST /api/v1/internal/proposals/:id/price", "PATCH /api/v1/internal/proposals/:id", "POST /api/v1/internal/proposals/:id/share", "POST /api/v1/internal/proposals/:id/accept"];
   expect(await summary(page)).toEqual(expected);
-  expect((await writes(page))[3].body).toEqual({ colour: "gold" });
+  expect((await writes(page))[2].body).toEqual({ colour: "gold" });
   const created = (await writes(page))[0];
   expect(created.body).toMatchObject({ zohoLeadId: "1234567890", displayName: "Mrs Example" });
   expect((created.body as { items: { component: string; tier: string }[] }).items.find((item) => item.component === "two-way-lock")?.tier).toBe("addon");
@@ -262,6 +263,11 @@ test("colour: optional to share, required to accept; chosen after sharing it is 
   await expect.poll(async () => (await summary(page)).slice(before)).toEqual(["PATCH /api/v1/internal/proposals/:id"]);
   expect((await writes(page)).at(-1)).toMatchObject({ body: { colour: "rose_gold" } });
   expect((await writes(page)).at(-1)?.idempotencyKey).toMatch(/:colour$/);
+  // The PDF made at the share said "to be chosen": its panel closes, and sharing again makes a new one, same link.
+  await expect(page.getByTestId("share-ready")).toHaveCount(0);
+  await page.getByTestId("share-start").click();
+  await expect(page.getByTestId("share-ready")).toBeVisible({ timeout: 30_000 });
+  expect(await page.getByTestId("share-link").inputValue()).toBe(link);
   const customer = await page.context().newPage();
   await customer.goto(`/p/${token}`);
   await expect(customer.getByTestId("doc-item-long-vertical-grab-bar")).toContainText("Colour: Rose Gold.");

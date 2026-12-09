@@ -5,7 +5,7 @@ import { codedMessage, COLOUR_REQUIRED_MESSAGE, idempotencyHeaders } from "./pro
 import { draftBody, initialItems, pricingKey, upgradeDraft, type BuilderDraft } from "./proposals/builder";
 import { canonicalOf, colourLine, isGrabBar, itemName, optionHasGrabBar, PROPOSAL_ITEM_KEYS } from "./proposals/components";
 import { enqueue, memoryStore, syncQueue, type Executors } from "./proposals/offline/queue";
-import { DEFAULT_PRICING_CONFIG, priceProposal, roundToNines } from "./proposals/pricing";
+import { DEFAULT_PRICING_CONFIG, findPriceEntry, priceProposal, roundToNines } from "./proposals/pricing";
 
 /* mason-api #58 (7 Dec): Long/Short vertical grab bar items, the proposal-level grab-bar colour, Accept needing a
    colour, nearest-…999 rounding (#57). */
@@ -91,4 +91,24 @@ test("queue: colour changes coalesce into one PATCH and sync after the proposal'
   const outcome = await syncQueue(store, executors);
   assert.deepEqual(calls, ["save:new", "colour:srv-1:black:v1"]);
   assert.equal(outcome.remaining, 0);
+});
+
+test("a price list cached before the split still prices Long/Short (legacy vertical-grab-bars Short/Long rows)", () => {
+  const list = { version: "old", entries: [
+    { component: "vertical-grab-bars", variant: "Long", unitPaise: 150_000 },
+    { component: "vertical-grab-bars", variant: " short ", unitPaise: 120_000 }
+  ] };
+  assert.deepEqual(findPriceEntry(list as never, "long-vertical-grab-bar"), { component: "long-vertical-grab-bar", variant: null, unitPaise: 150_000 });
+  assert.equal(findPriceEntry(list as never, "short-vertical-grab-bar").unitPaise, 120_000);
+  assert.throws(() => findPriceEntry({ version: "x", entries: [{ component: "vertical-grab-bars", variant: null, unitPaise: 1 }] } as never, "long-vertical-grab-bar"), /No price/);
+});
+
+test("collapsed colour changes keep the colour before the first queued change (restored on discard)", async () => {
+  const store = memoryStore();
+  await enqueue(store, { kind: "colour", ref: "p1", colour: "gold", previous: null });
+  await enqueue(store, { kind: "colour", ref: "p1", colour: "black", previous: "gold" });
+  const ops = await store.ops();
+  assert.equal(ops.length, 1);
+  assert.equal(ops[0].kind === "colour" && ops[0].colour, "black");
+  assert.equal(ops[0].kind === "colour" && ops[0].previous, null);
 });

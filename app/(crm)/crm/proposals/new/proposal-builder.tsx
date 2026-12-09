@@ -94,6 +94,8 @@ export default function ProposalBuilder({ isAdmin, initialZohoLeadId, today, sta
 
   // One pricing request at a time; edits made meanwhile are priced as soon as it returns.
   const inFlight = useRef(false);
+  /** saveColour, for the pricing callbacks declared before it (a colour picked during the first save). */
+  const saveColourRef = useRef<((proposalRef: string, colour: GrabBarColour | null, previous: GrabBarColour | null) => Promise<void>) | null>(null);
   /** An online create whose outcome is unknown (no answer, or a passing server error): resent with the same
       Idempotency-Key and draft, online or from the queue, until the server id comes back. */
   const pendingCreate = useRef<CreateAttempt | null>(null);
@@ -254,7 +256,13 @@ export default function ProposalBuilder({ isAdmin, initialZohoLeadId, today, sta
   /** Prices on the tablet and queues the save (no signal, or earlier work for this proposal still waiting). */
   const priceOffline = useCallback(async (snapshot: BuilderDraft, key: string) => {
     const priced = priceLocally(snapshot, bundleRef.current);
+    const creating = idRef.current === null && refRef.current === null;
     const proposalRef = refRef.current ?? idRef.current ?? newLocalRef();
+    // A colour picked while the first save is being queued is queued after it.
+    const queueLateColour = () => {
+      const colourNow = latestDraft.current.colour ?? null;
+      if (creating && colourNow !== (snapshot.colour ?? null)) void saveColourRef.current?.(proposalRef, colourNow, snapshot.colour ?? null);
+    };
     refRef.current = proposalRef;
     setRef(proposalRef);
     if (pendingCreate.current && idRef.current === null && isLocalRef(proposalRef)) {
@@ -265,6 +273,7 @@ export default function ProposalBuilder({ isAdmin, initialZohoLeadId, today, sta
     if (!priced.ok) {
       // The draft is still kept and synced; only the totals are unknown until the server prices it.
       await enqueue({ kind: "save", ref: proposalRef, draft: snapshot, expected: null });
+      queueLateColour();
       setTotals(null);
       setLocal(null);
       lastPricedKey.current = null;
@@ -275,6 +284,7 @@ export default function ProposalBuilder({ isAdmin, initialZohoLeadId, today, sta
       return;
     }
     await enqueue({ kind: "save", ref: proposalRef, draft: snapshot, expected: { essentialPaise: priced.result.essentialTotalPaise, addonPaise: priced.result.addonTotalPaise } });
+    queueLateColour();
     lastPricedKey.current = key;
     failedKey.current = null;
     setLocal(priced.result);
@@ -300,6 +310,7 @@ export default function ProposalBuilder({ isAdmin, initialZohoLeadId, today, sta
     setStatus({ kind: "pricing" });
     let result: PriceResult;
     const actionKey = newItemKey();
+    const creating = idRef.current === null;
     if (idRef.current === null) pendingCreate.current ??= { key: onlineItemKey(actionKey), draft: snapshot };
     try {
       result = await saveAndPriceProposal(idRef.current, snapshot, onlineItemKey(actionKey), idRef.current === null ? pendingCreate.current : null);
@@ -320,6 +331,9 @@ export default function ProposalBuilder({ isAdmin, initialZohoLeadId, today, sta
       refRef.current ??= result.id;
       setRef((current) => current ?? result.id);
       setProposalId(result.id);
+      // A colour picked while this create was running was only shown: the create carried the snapshot's colour.
+      const colourNow = latestDraft.current.colour ?? null;
+      if (creating && colourNow !== (snapshot.colour ?? null)) void saveColourRef.current?.(result.id, colourNow, snapshot.colour ?? null);
     }
     if (result.ok) {
       lastPricedKey.current = key;
@@ -379,12 +393,14 @@ export default function ProposalBuilder({ isAdmin, initialZohoLeadId, today, sta
     return localDocument(snapshot, pricedHere, content, shared ? "shared" : "draft", override);
   }, [local, override, shared]);
 
-  /** Discarding a refused share/accept/lost undoes it on screen too. */
+  /** Discarding a refused share/accept/lost/colour undoes it on screen too. */
   const discard = useCallback(async () => {
     const op = await queue.discardFailed();
     if (!op || op.ref !== refRef.current) return;
     if (op.kind === "accept") setAccepted(null);
     if (op.kind === "lost") setLost(null);
+    // The colour the server still has (the one before the first unsent change).
+    if (op.kind === "colour") setDraft((current) => ({ ...current, colour: (op.previous ?? null) as GrabBarColour | null }));
     if (op.kind === "share") {
       setShared(false);
       setShareUrl(null);
@@ -482,15 +498,9 @@ export default function ProposalBuilder({ isAdmin, initialZohoLeadId, today, sta
     }
   }, [enqueue, sync]);
 
-  /** Sets the grab-bar colour. Before the first save it goes with the create; after that it is saved on its own
-      (PATCH {colour}: a draft or a shared proposal, never re-priced), or queued with no signal. */
-  const changeColour = useCallback(async (colour: GrabBarColour | null) => {
-    const previous = latestDraft.current.colour ?? null;
-    if (colour === previous) return;
-    setColourError(null);
-    setDraft((current) => ({ ...current, colour }));
-    const proposalRef = refRef.current ?? idRef.current;
-    if (!proposalRef) return;
+  /** Saves the colour on a proposal that exists (PATCH {colour}: a draft or a shared proposal, never re-priced), or
+      queues it with no signal. A refusal puts `previous` back on screen. */
+  const saveColour = useCallback(async (proposalRef: string, colour: GrabBarColour | null, previous: GrabBarColour | null) => {
     setColourSaving(true);
     try {
       let colourKey: string | undefined;
@@ -508,12 +518,26 @@ export default function ProposalBuilder({ isAdmin, initialZohoLeadId, today, sta
           setOnline(false);
         }
       }
-      await enqueue({ kind: "colour", ref: proposalRef, colour }, colourKey);
+      await enqueue({ kind: "colour", ref: proposalRef, colour, previous }, colourKey);
       void sync();
     } finally {
       setColourSaving(false);
     }
   }, [enqueue, sync]);
+  saveColourRef.current = saveColour;
+
+  /** Sets the grab-bar colour. Before the first save it goes with the create; a colour picked while the first save
+      is still running is sent once that save settles (runPricing / priceOffline). */
+  const changeColour = useCallback(async (colour: GrabBarColour | null) => {
+    const previous = latestDraft.current.colour ?? null;
+    if (colour === previous) return;
+    setColourError(null);
+    setDraft((current) => ({ ...current, colour }));
+    latestDraft.current = { ...latestDraft.current, colour };
+    const proposalRef = refRef.current ?? idRef.current;
+    if (!proposalRef || (inFlight.current && idRef.current === null)) return;
+    await saveColour(proposalRef, colour, previous);
+  }, [saveColour]);
 
   const update = (patch: Partial<BuilderDraft>) => setDraft((current) => ({ ...current, ...patch }));
   const updateItem = (index: number, patch: Partial<BuilderItem>) =>
@@ -730,6 +754,7 @@ export default function ProposalBuilder({ isAdmin, initialZohoLeadId, today, sta
           proposalId={proposalId ?? ref}
           ready={priced && lost === null}
           version={`${key}|${draft.colour ?? ""}|${override?.essentialPaise ?? ""}|${override?.addonPaise ?? ""}|${roundsDone}|${queueMode ? "local" : "server"}`}
+          colour={draft.colour ?? null}
           shared={shared}
           queueMode={queueMode}
           offlineDoc={offlineDoc}

@@ -79,8 +79,18 @@ export function roundToNines(amountPaise: number, stepPaise: number): number {
   return k * stepPaise - ONE_RUPEE;
 }
 
+/** Long/Short of a price-list row written before the split ("vertical-grab-bars" with variant Short/Long), as
+    mason-api `legacyVerticalItem` reads archived lists; null for any other row. */
+export function legacyVerticalItem(component: string, variant: string | null | undefined): "long-vertical-grab-bar" | "short-vertical-grab-bar" | null {
+  if (component !== "vertical-grab-bars" || typeof variant !== "string") return null;
+  const wanted = normaliseLabel(variant);
+  return wanted === "short" ? "short-vertical-grab-bar" : wanted === "long" ? "long-vertical-grab-bar" : null;
+}
+
 export function findPriceEntry(list: PriceList, component: string, variant?: string | null): PriceEntry {
-  const rows = list.entries.filter((entry) => entry.component === component);
+  let rows = list.entries.filter((entry) => entry.component === component);
+  // A price list cached on the tablet before the split still prices Long/Short (refreshed when next online).
+  if (!rows.length) rows = list.entries.filter((entry) => legacyVerticalItem(entry.component, entry.variant) === component).map((entry) => ({ ...entry, component, variant: null }));
   if (!rows.length) throw new PricingError("UNKNOWN_PRICE", `No price for ${component}.`);
   if (variant?.trim()) {
     const wanted = normaliseLabel(variant);
