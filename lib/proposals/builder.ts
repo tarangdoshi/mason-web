@@ -1,11 +1,11 @@
-import { PROPOSAL_COMPONENTS, type ProposalComponentKey } from "./components";
+import { isGrabBarColour, normaliseItemLabel, PROPOSAL_ITEMS, type GrabBarColour, type ProposalItemKey } from "./components";
 
 /** Mirrors mason-api `itemSchema` (docs/proposals.md). */
 export type ItemState = "recommended" | "present" | "declined";
 export type ItemTier = "essential" | "addon";
 
 export type BuilderItem = {
-  component: ProposalComponentKey;
+  component: ProposalItemKey;
   state: ItemState;
   qty: number;
   variant: string;
@@ -13,7 +13,7 @@ export type BuilderItem = {
 };
 
 export type ApiItem = {
-  component: ProposalComponentKey;
+  component: ProposalItemKey;
   state: ItemState;
   qty: number;
   variant: string | null;
@@ -26,6 +26,9 @@ export type BuilderDraft = {
   proposalDate: string;
   rooms: number;
   items: BuilderItem[];
+  /** The proposal's grab-bar colour (mason-api `colour`, 7 Dec): one choice for every grab bar; null = "to be chosen".
+      Never affects the price. Optional only for drafts kept on a tablet before 8 Dec (read as null). */
+  colour?: GrabBarColour | null;
 };
 
 export const ROOMS_MIN = 1;
@@ -38,7 +41,32 @@ export const OVERRIDE_REASON_MIN = 10;
 export const OVERRIDE_REASON_MAX = 500;
 
 export function initialItems(): BuilderItem[] {
-  return PROPOSAL_COMPONENTS.map((component) => ({ component: component.key, state: "recommended", qty: component.defaultQty, variant: "", tier: "essential" }));
+  return PROPOSAL_ITEMS.map((item) => ({ component: item.key, state: "recommended", qty: item.defaultQty, variant: "", tier: "essential" }));
+}
+
+/**
+ * A draft kept on this tablet (open proposal, queued save) from before the 7 Dec split, made current: one row per
+ * item in display order. A "vertical-grab-bars" row with variant Short/Long becomes that item (as the API reads it);
+ * one with no such variant gives both items its state and tier at their default quantities. A missing colour is null.
+ */
+export function upgradeDraft<T extends BuilderDraft>(draft: T): T {
+  const rows = draft.items as (Omit<BuilderItem, "component"> & { component: string })[];
+  const byKey = new Map<string, BuilderItem>();
+  for (const row of rows) {
+    if (row.component === "vertical-grab-bars") {
+      const length = normaliseItemLabel(row.variant ?? "");
+      const targets = length === "short" ? ["short-vertical-grab-bar"] : length === "long" ? ["long-vertical-grab-bar"] : ["long-vertical-grab-bar", "short-vertical-grab-bar"];
+      for (const key of targets) {
+        if (byKey.has(key)) continue;
+        const item = PROPOSAL_ITEMS.find((candidate) => candidate.key === key)!;
+        byKey.set(key, { ...row, component: item.key, variant: "", qty: targets.length === 1 ? row.qty : item.defaultQty });
+      }
+    } else if (!byKey.has(row.component)) {
+      byKey.set(row.component, row as BuilderItem);
+    }
+  }
+  const items = initialItems().map((fresh) => byKey.get(fresh.component) ?? (rows.length ? { ...fresh, state: "declined" as const } : fresh));
+  return { ...draft, items, colour: isGrabBarColour(draft.colour) ? draft.colour : null };
 }
 
 export function clampInt(value: number, min: number, max: number): number {
@@ -86,16 +114,25 @@ export function proposalDateValue(value: string): string | null {
   return /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(`${value}T00:00:00Z`)) ? value : null;
 }
 
-/** Body for create (plus zohoLeadId) and PATCH. `proposalDate` is ignored by the API until it adds the
-    field (zod strips unknown keys), then saved with no web change — see docs/proposals-web.md. */
+/** Body for create (plus zohoLeadId) and PATCH, colour included. A draft from before the split is upgraded first. */
 export function draftBody(draft: BuilderDraft) {
+  const current = upgradeDraft(draft);
+  return { ...pricedBody(current), colour: current.colour ?? null };
+}
+
+/** What the price depends on (everything saved with the draft except the colour, which never changes the price). */
+function pricedBody(draft: BuilderDraft) {
   return { displayName: draft.displayName.trim(), rooms: draft.rooms, items: toApiItems(draft.items), proposalDate: proposalDateValue(draft.proposalDate) };
 }
 
-/** Key for "has anything saved with the draft changed since the last save and price". */
+/** Key for "has anything saved with the draft changed since the last save and price". The colour is not part of it:
+    a colour change is saved on its own (PATCH `{colour}`, allowed on a shared proposal too) and never re-prices, so
+    it never clears an admin override. */
 export function pricingKey(draft: BuilderDraft): string {
-  return JSON.stringify(draftBody(draft));
+  return JSON.stringify(pricedBody(upgradeDraft(draft)));
 }
+
+
 
 export function rupeesToPaise(input: string): number | null {
   const cleaned = input.replace(/[₹,\s]/g, "");

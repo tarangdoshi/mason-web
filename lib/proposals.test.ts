@@ -78,11 +78,15 @@ test("items go to the API in the canonical shape with blank variants as null and
   const items = initialItems();
   items[0] = { ...items[0], qty: 99, variant: "  60 cm " };
   const api = toApiItems(items);
-  assert.equal(api.length, 14);
-  assert.deepEqual(api[0], { component: "vertical-grab-bars", state: "recommended", qty: 20, variant: "60 cm", tier: "essential" });
+  assert.equal(api.length, 15, "14 components, vertical grab bars as Long + Short (mason-api #58)");
+  assert.deepEqual(api[0], { component: "long-vertical-grab-bar", state: "recommended", qty: 20, variant: "60 cm", tier: "essential" });
+  assert.equal(api[1].component, "short-vertical-grab-bar");
   assert.equal(api[1].variant, null);
   assert.equal(api.find((item) => item.component === "drainage-solution")!.qty, 4, "catalogue default quantity");
-  assert.equal(initialItems()[0].qty, 3, "catalogue default quantity");
+  assert.deepEqual(initialItems().slice(0, 2).map((item) => item.qty), [1, 2], "sheet defaults: Long 1, Short 2");
+  assert.equal(pricingKey(draft()), pricingKey(draft({ colour: "gold" })), "a colour change never re-prices");
+  assert.equal(draftBody(draft({ colour: "rose_gold" })).colour, "rose_gold");
+  assert.equal(draftBody(draft()).colour, null);
   assert.notEqual(pricingKey(draft()), pricingKey(draft({ rooms: 2 })));
   assert.equal(pricingKey(draft()), pricingKey(draft({ zohoLeadId: "99999" })), "lead ID is fixed after create");
   assert.notEqual(pricingKey(draft()), pricingKey(draft({ proposalDate: "2026-12-01" })), "a date change is saved");

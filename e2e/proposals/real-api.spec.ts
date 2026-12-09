@@ -60,12 +60,13 @@ test("real api: offline build → price → Show family → share + accept (agen
   await page.getByLabel("Customer display name").fill("Mrs Example");
   await page.getByLabel("Zoho Lead ID").fill(leads().assigned);
   await page.getByRole("button", { name: "Save draft and price" }).click();
-  await expect(page.getByTestId("total-essential")).toContainText("₹24,999");
+  await expect(page.getByTestId("total-essential")).toContainText("₹23,999");
   await expect(page.locator('[data-status="offline"]')).toContainText("No signal: priced on this tablet");
   await page.getByTestId("show-family").click();
   await expect(page.getByTestId("family-view").getByTestId("family-page-1")).toContainText("Prepared for Mrs Example");
   await page.getByTestId("family-close").click();
   await expect(page.getByTestId("accept-blocked")).toHaveCount(0);
+  await page.getByTestId("colour-panel").getByRole("radio", { name: "Gold", exact: true }).check(); // Accept needs the grab-bar colour (mason-api #58)
   await page.getByTestId("accept-essential").click();
   await page.getByTestId("accept-confirm-yes").click();
   await expect(page.getByTestId("sync-badge")).toHaveText("Waiting for signal: 3 items");
@@ -85,7 +86,7 @@ test("real api: Lost made offline syncs to the real endpoint", async ({ page, co
   await page.getByLabel("Customer display name").fill("Ms Example");
   await page.getByLabel("Zoho Lead ID").fill(leads().lost);
   await page.getByRole("button", { name: "Save draft and price" }).click();
-  await expect(page.getByTestId("total-essential")).toContainText("₹24,999");
+  await expect(page.getByTestId("total-essential")).toContainText("₹23,999");
   await page.getByTestId("lost-start").click();
   await page.getByTestId("lost-reason").selectOption("other");
   await page.getByTestId("lost-note").fill("Moving city next month");
@@ -105,9 +106,10 @@ test("real api: an agent whose lead's case is someone else's is told to ask Tara
   await page.getByLabel("Customer display name").fill("Mr Example");
   await page.getByLabel("Zoho Lead ID").fill(leads().unassigned);
   await page.getByRole("button", { name: "Save draft and price" }).click();
-  await expect(page.getByTestId("total-essential")).toContainText("₹24,999");
+  await expect(page.getByTestId("total-essential")).toContainText("₹23,999");
   await page.getByTestId("show-family").click();
   await page.getByTestId("family-close").click();
+  await page.getByTestId("colour-panel").getByRole("radio", { name: "Gold", exact: true }).check(); // Accept needs the grab-bar colour (mason-api #58)
   await page.getByTestId("accept-essential").click();
   await page.getByTestId("accept-confirm-yes").click();
   await expect(page.getByTestId("accept-error")).toHaveText("Ask Tarang or Pranay to approve.");

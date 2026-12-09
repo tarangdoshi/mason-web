@@ -31,33 +31,43 @@ export function timeoutSignal(ms: number): AbortSignal {
 
 /* ---------- Which photo a component shows (CTO decision, 7 Dec) ----------
    1. its proposal componentLibrary photo (published only, staff preview included) — the grab-bar colour of the
-      proposal first when one is set, product shots before install shots;
+      proposal first when one is set, product shots before install shots, and within the same colour and kind the
+      largest short side (CTO, 8 Dec; the array order only breaks ties). "scene" photos (a whole bathroom) are never
+      a card photo;
    2. else the website's package-item (packageFeature) photo for the same canonical component key;
    3. else the line icon (components/proposals/ComponentIcon.tsx).
    The same choice feeds the customer page, Show family, the PDF and the offline precache. */
 
 export const PHOTO_COLOURS = ["black", "gold", "rose_gold", "silver"] as const;
 export type PhotoColour = (typeof PHOTO_COLOURS)[number];
-export const PHOTO_KINDS = ["product", "install"] as const;
+export const PHOTO_KINDS = ["product", "install", "scene"] as const;
 export type PhotoKind = (typeof PHOTO_KINDS)[number];
 
 export const isPhotoColour = (value: unknown): value is PhotoColour => typeof value === "string" && (PHOTO_COLOURS as readonly string[]).includes(value);
 
 type Hotspot = { x: number; y: number } | null;
-export type LibraryPhoto = { url: string | null; colour?: string | null; kind?: string | null; alt?: string | null; hotspot?: Hotspot };
+/** `width`/`height`: the asset's pixel size (Sanity metadata), when known. */
+export type LibraryPhoto = { url: string | null; colour?: string | null; kind?: string | null; alt?: string | null; hotspot?: Hotspot; width?: number | null; height?: number | null };
 export type SitePhoto = { url: string | null; alt?: string | null; hotspot?: Hotspot };
 export type ChosenPhoto = { url: string; alt: string; hotspot: Hotspot; source: "library" | "site" };
 
 export function choosePhoto(library: LibraryPhoto[] | null | undefined, site: SitePhoto | null | undefined, colour?: string | null): ChosenPhoto | null {
-  const photos = (library ?? []).filter((photo): photo is LibraryPhoto & { url: string } => typeof photo?.url === "string" && photo.url.length > 0);
+  const photos = (library ?? []).filter((photo): photo is LibraryPhoto & { url: string } =>
+    typeof photo?.url === "string" && photo.url.length > 0 && photo.kind !== "scene");
   if (photos.length) {
     const wanted = isPhotoColour(colour) ? colour : null;
     const rank = (photo: LibraryPhoto) => (wanted && photo.colour === wanted ? 0 : 2) + (photo.kind === "install" ? 1 : 0);
-    const best = photos.map((photo, index) => ({ photo, index })).sort((a, b) => rank(a.photo) - rank(b.photo) || a.index - b.index)[0].photo;
+    const best = photos.map((photo, index) => ({ photo, index }))
+      .sort((a, b) => rank(a.photo) - rank(b.photo) || shortSide(b.photo) - shortSide(a.photo) || a.index - b.index)[0].photo;
     return { url: best.url, alt: best.alt?.trim() ?? "", hotspot: best.hotspot ?? null, source: "library" };
   }
   if (site?.url) return { url: site.url, alt: site.alt?.trim() ?? "", hotspot: site.hotspot ?? null, source: "site" };
   return null;
+}
+
+/** The photo's short side in pixels; 0 when unknown (then the array order decides). */
+function shortSide(photo: LibraryPhoto): number {
+  return Number.isFinite(photo.width) && Number.isFinite(photo.height) ? Math.min(photo.width!, photo.height!) : 0;
 }
 
 /** Every photo a component could show (no colour, or any of the grab-bar colours): what offline needs cached. */

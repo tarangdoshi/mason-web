@@ -38,9 +38,21 @@ so iOS does not zoom.
 * Customer: display name (API rules mirrored: ≤ 80 chars, no phone number, no email), Zoho Lead ID
   (prefilled from `?zohoLeadId=`; fixed once saved), proposal date (saved with the draft),
   bathrooms 1–10.
-* 14 components in the approved order: Recommended / Already present / Declined; for recommended items,
-  quantity 1–20 (starting at the catalogue quantity: 3 Vertical grab bars, 4 Drainage clearance, else 1),
-  optional variant, Essential / Add-on.
+* 15 items in the approved order (the 14 components, with vertical grab bars as two items, **Long** and **Short**,
+  since mason-api #58): Recommended / Already present / Declined; for recommended items, quantity 1–20 (starting
+  at the sheet/catalogue quantity: Long 1, Short 2, Drainage clearance 4, else 1), optional variant, Essential /
+  Add-on. A draft kept on the tablet from before the split is upgraded on load (`upgradeDraft`: a Short/Long
+  variant becomes that item; a bare vertical grab bars row becomes both at their defaults).
+* **Grab-bar colour** (mason-api #58, `colour`: `black | gold | rose_gold | silver`, null = not chosen): one choice
+  for every grab bar on the proposal (Long/Short vertical, L-shaped Shower grab bar, Flip-up Toilet support bar),
+  in its own panel shown while a grab bar is recommended. It never changes the price, so it is not part of the
+  pricing key: before the first save it goes with the create; after that it is saved on its own as `PATCH {colour}`
+  (Idempotency step `colour`), allowed on a draft **and on a shared proposal** (the link stays, no re-price, an
+  admin override stays). With no signal it is queued (a `colour` op; repeated changes collapse into one). Optional
+  before Share (the page then says "Colour: to be chosen"); **required before Accept** when the chosen option
+  includes a grab bar (Essential = essential-tier and complimentary lines; Essential + Add-on = every recommended
+  line, as the API's `optionHasGrabBar`): the tablet refuses first, and the API's `422 COLOUR_REQUIRED` reads the
+  same: "Choose the grab-bar colour before accepting this option." Fixed once accepted (`NOT_DRAFT`).
 * Live totals: staff press **Save draft and price** once (so a half-typed Zoho Lead ID is never saved); after
   that every change (debounced 400 ms, one request at a time) PATCHes the draft and calls `POST /:id/price`;
   totals dim while an update is pending. A failed pricing round dims the totals, shows the reason and a
@@ -158,9 +170,11 @@ nothing registers the service worker unless one of those pages is open.
 
 ### Offline pricing
 
-The local engine must give the same totals as mason-api. `lib/proposals/fixtures/pricing-cases.json` holds 16
-cases (synthetic prices, including the 5 error cases) with the **api engine's own outputs**, generated from
-`mason-api src/proposals/pricing.ts` at `f868496`; `lib/proposals-phase3.test.ts` checks the local engine
+The local engine must give the same totals as mason-api: totals rounded to the **nearest** k·₹1,000 − ₹1
+(`roundToNines`, halfway up, never below ₹999; mason-api #57), lines carrying the item key and its `canonical`
+component. `lib/proposals/fixtures/pricing-cases.json` is a byte-for-byte copy of mason-api
+`src/proposals/fixtures/pricing-cases.json` as of #58 (17 cases, synthetic prices, Long/Short items, the
+pre-split key refused) with the **api engine's own outputs**; `lib/proposals-phase3.test.ts` checks the local engine
 reproduces every one. When the api engine changes: run the api's `priceProposal` over the fixture's inputs,
 write the outputs back, and make the local copy pass. The api lane is asked to add the same fixture to its tests
 (done in mason-api #56: `src/proposals/fixtures/pricing-cases.json`, identical), so a change on either side fails a test.
@@ -174,7 +188,8 @@ the Razorpay links. **Who may accept** (mason-api #56): an admin always; an agen
 the computed price. An overridden price is refused for agents before anything is shared; the API decides the
 rest. `ADMIN_REQUIRED_OVERRIDE`, `NOT_ASSIGNED`, `CASE_NOT_ASSIGNED_TO_AGENT`, `ADMIN_REQUIRED_EARLIER_DECISION`
 (and `ADMIN_REQUIRED_LIVE_LINKS`) read "Ask Tarang or Pranay to approve."; `409 COLLECTION_ON_EARLIER_PROPOSAL`
-reads "An earlier proposal has a payment; ask an admin." (`lib/proposals/api-errors.ts`). An unassigned agent's
+reads "An earlier proposal has a payment; ask an admin."; `422 COLOUR_REQUIRED` reads "Choose the grab-bar colour
+before accepting this option." (`lib/proposals/api-errors.ts`; checked on the tablet first, see the colour above). An unassigned agent's
 Accept is refused after the share (the web cannot know the assignment), so the proposal stays shared. With no
 signal, share and accept are queued and the "Open the payments case" link appears after sync.
 
@@ -259,14 +274,18 @@ the offline precache all use the same choice:
 1. **The component's own photos** (`componentLibrary.photos`), **published only**, staff preview included: Show
    family, share and the offline bundle read draft *copy* but published *photos*, so a photo the import script put
    on a draft never reaches a family until the CTO publishes it. Old entries (an image at the top level) count as
-   product shots. When the proposal records a grab-bar colour (`grabBarColour`), a photo in that colour
-   comes first. Otherwise any photo is used, product shots before install shots.
+   product shots. When the proposal records a grab-bar colour (`colour`), a photo in that colour comes first;
+   then product shots before install shots; then (CTO, 8 Dec) the largest short side (Sanity asset metadata), the
+   array order only breaking ties. `scene` photos (a whole bathroom) are never a card photo.
+   **Long/Short vertical grab bar** use their own componentLibrary document (`long-vertical-grab-bar`,
+   `short-vertical-grab-bar`) when it has photos or copy, else the `vertical-grab-bars` document's; the line icon is
+   the canonical one.
 2. **Else the website's package-item photo** (`packageFeature.image`) for the same canonical key
    (`packageFeature.key` = component key; never matched by display text). An item still on its bundled website
    photo (`image.fallbackSrc`, a same-origin path) counts, as it does on the website.
 3. **Else the line icon** (`components/proposals/ComponentIcon.tsx`), now also in the PDF.
 
-**Photo entries** in Studio are `{ image (hotspot), kind: product | install, colour?: black | gold | rose_gold |
+**Photo entries** in Studio are `{ image (hotspot), kind: product | install | scene, colour?: black | gold | rose_gold |
 silver, alt }`, plus a hidden `sha256` set by the import script. An image under 300 px on its short side is
 flagged (CTO, 7 Dec: some catalogue crops are 317–480 px).
 
@@ -274,27 +293,33 @@ flagged (CTO, 7 Dec: some catalogue crops are 317–480 px).
 * **A4 / PDF and tablet:** a portrait photo on the left (120×160, 12 px radius), then name, × qty and the
   benefit line, on a #F0EDE8 card. At that size page 2 holds 6 essential cards and page 3 holds 2 add-on cards
   (one row beside the panels, price strip and disclaimer). Above either, or above 9 lines in an option, the
-  document uses the same card at 60×80 (compact density) so the 3 A4 pages still hold everything. Compact page 3
-  holds 4 add-on cards; with 5 or 6 they are 42×56 with tighter padding (A4 and tablets; phones keep 16:9). Checked
-  by the Playwright fit test (6 + 2 regular; 6 + 6 compact). **CTO to confirm** the compact sizes.
+  document uses the same card at 60×80 (compact density). **Add-on cards (CTO, 8 Dec):** 3–4 → compact 60×80,
+  sharing page 3 with the price strip and next steps; **5 or more → the add-on gets page 3 to itself (still 60×80)
+  and "What happens next", payment terms and the disclaimer move to a 4th page** (`documentPages`; footers read
+  "n of 4"). The 42×56 card is gone. Checked by the Playwright fit test (6 + 2 regular on 3 pages; 4 add-ons compact
+  on 3; 6 add-ons on 4).
+* **Grab-bar cards** start their body with "Colour: Rose Gold." or "Colour: to be chosen." (`doc.colourLine`).
 * **Phones:** the photo on top at 16:9.
 * **Crops:** Sanity crops around the editor's focal point, 240×320 for the portrait and 960×540 for 16:9. The PDF
   only ever gets the portrait crop, even when it is made on a phone.
 
 **Offline:** the staff screen precaches every photo a card could pick, in both crops, for every component (any
-grab-bar colour). The service worker keeps up to 280 photo responses (14 components × 5 candidates × 2 crops × 2
+grab-bar colour). The service worker keeps up to 320 photo responses (16 library documents × 5 candidates × 2 crops × 2
 formats, the worst case). Same-origin website photos (`fallbackSrc` paths) are cached too: the precache fetches
 them with no "image" destination, so the worker matches them by file extension.
 
 **Import:** `pnpm proposals:import-photos <folder> [--apply]`.
-* **File names:** `<component-key>[_<colour>]_<product|install>_<nn>.jpg`.
+* **File names:** `<component-key>[_<colour>]_<product|install|scene>_<nn>.jpg`. Keys: the 14 components and the
+  Long/Short items.
 * **Dry run by default:** lists upload / skip / REJECT per file.
 * **Refused:** unknown keys or colours, unreadable JPEGs, and anything under 300 px on its short side.
 * **Skipped:** a file whose SHA-256 is already on the component, or earlier in the folder.
-* **Also refused:** a key with no componentLibrary document (found by `key`, whatever its id). A warning when a
-  component would pass Studio's limit of 12 photos.
-* **Aliases:** `vertical-grab-bar-short` / `-long` (the 7 Dec proposal's names) map to `vertical-grab-bars` until the
-  api lane adds split Long/Short components.
+* **Also refused:** a key with no componentLibrary document (found by `key`, whatever its id), except the two
+  Long/Short items: for those `--apply` creates the draft `drafts.componentLibrary-<key>` (key and approved name
+  only; the CTO adds the benefit line, which Studio requires, and publishes). A warning when a component would pass
+  Studio's limit of 12 photos.
+* **Aliases:** `vertical-grab-bar-short` / `-long` (the 7 Dec proposal's names) map to `short-vertical-grab-bar` /
+  `long-vertical-grab-bar` (mason-api #58), not `vertical-grab-bars`.
 * **`--apply`:** finds the component's document first (nothing is uploaded for a missing one), uploads the images
   and appends them to that document's draft. The draft is created from the published document with
   `createIfNotExists` (a draft opened in Studio meanwhile is kept). Nothing is published: the CTO publishes in Studio.
@@ -308,9 +333,11 @@ them with no "image" destination, so the worker matches them by file extension.
   Slippers → slippers-one, Edge_Proofing → corner-safety, Drain_Clear → drainage-solution).
 * **Skipped:** DNU*, IMG_*, *About*, and anything unmapped. Files in sub-folders (`from-catalogue/`, `from-proposal/`)
   are already named canonically.
-* **Source order (lead photo):** `from-catalogue/` → `from-proposal/` → the Drive files. Numbering follows it, and
-  `<out>/photos/.import-order` makes the import append in that order. Within one colour and kind, the first photo
-  appended leads.
+* **Lead photo (CTO, 8 Dec):** within a component, kind and colour, the largest short side; source order
+  (`from-catalogue/` → `from-proposal/` → the Drive files) only breaks ties. Numbering (_01 = lead) follows it, and
+  `<out>/photos/.import-order` makes the import append in that order. The page applies the same rule itself.
+* **Re-tags:** `RETAG` corrects a named file's kind: `from-catalogue/vertical-grab-bars_rose_gold_install_01` is a
+  `scene` (a whole bathroom: stored, never a card photo).
 * **Kind and colour:** "install"/"installed"/"fitted" in the name gives an install shot, otherwise product. A
   colour word in the name is kept.
 * **Conversion:** HEIC is decoded with macOS `sips`. Every photo is re-encoded with sharp as JPEG with the long
@@ -321,8 +348,8 @@ them with no "image" destination, so the worker matches them by file extension.
 * **Order:** the founder approves the sheet, then `pnpm proposals:import-photos <out>/photos` (dry run), then
   `--apply`.
 
-**api gap:** mason-api does not record a grab-bar colour on proposals yet. Until it sends `grabBarColour` on the
-public and staff views, cards use any photo (product first).
+**Colour on the views:** mason-api #58 sends `colour` (and per item `canonical`, `grabBar`) on the public view and
+`colour` on the staff proposal; the web reads both.
 
 ## Gaps for the api lane (please pick up in docs/proposals.md)
 
@@ -352,10 +379,8 @@ are gone.
 `proposalDate` (previous gap) is stored by the API on main; accepting `null` (the web sends it when the field
 is cleared) is part of the api-proposals lane's task.
 
-11. **Lost reasons (phone-first update, 1 Dec):** the web now offers `went_elsewhere` and `no_response` as well. The API's
-   `LOST_REASONS` (`src/proposals/service.ts`) still accepts only `price`, `timing`, `family_decision`,
-   `not_needed` and `other`, so it refuses the two new ones with a 400 until it is extended. Additive change, no
-   migration (the reason is stored in the LOST event's `meta`).
+11. **Lost reasons (phone-first update, 1 Dec):** `went_elsewhere` and `no_response` — done: mason-api's
+   `LOST_REASONS` accepts all seven on main (checked 8 Dec at #58).
 
 **Phase 3 web follow-ups** (not blocking the dark merge): prune old `/_next/static` entries from the shell
 cache after deploys (it only grows today; bump `VERSION` in `public/proposals-sw.js` to reset it); a second

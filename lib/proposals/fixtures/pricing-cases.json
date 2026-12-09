@@ -1,5 +1,5 @@
 {
-  "source": "mason-api src/proposals/pricing.ts @ f868496 (origin/main, 24 Nov 2026). Synthetic prices only.",
+  "source": "mason-api src/proposals/pricing.ts, nearest-…999 rounding; Long/Short vertical grab bar as separate items (feat/proposals-grab-bar-split-colour, 7 Dec 2026). Synthetic prices only.",
   "regenerate": "docs/proposals-web.md#offline-pricing",
   "priceList": {
     "version": "fixture00001",
@@ -31,8 +31,13 @@
       },
       {
         "component": "shower-stool",
-        "variant": null,
+        "variant": "Standard",
         "unitPaise": 161725
+      },
+      {
+        "component": "shower-stool",
+        "variant": "With backrest",
+        "unitPaise": 171725
       },
       {
         "component": "two-way-lock",
@@ -65,13 +70,13 @@
         "unitPaise": 235795
       },
       {
-        "component": "vertical-grab-bars",
-        "variant": "Short",
+        "component": "short-vertical-grab-bar",
+        "variant": null,
         "unitPaise": 150000
       },
       {
-        "component": "vertical-grab-bars",
-        "variant": "Long",
+        "component": "long-vertical-grab-bar",
+        "variant": null,
         "unitPaise": 180050
       },
       {
@@ -102,7 +107,7 @@
       "expected": {
         "essentialRawPaise": 637345,
         "addonRawPaise": null,
-        "essentialTotalPaise": 699900,
+        "essentialTotalPaise": 599900,
         "addonTotalPaise": null,
         "snapshot": {
           "version": "fixture00001",
@@ -115,6 +120,7 @@
           "lines": [
             {
               "component": "anti-slip-coating",
+              "canonical": "anti-slip-coating",
               "name": "Nanotechnology anti-slip surface treatment",
               "variant": null,
               "qty": 1,
@@ -156,8 +162,8 @@
       "expected": {
         "essentialRawPaise": 725000,
         "addonRawPaise": 1606455,
-        "essentialTotalPaise": 799900,
-        "addonTotalPaise": 1699900,
+        "essentialTotalPaise": 699900,
+        "addonTotalPaise": 1599900,
         "snapshot": {
           "version": "fixture00001",
           "manpower": {
@@ -169,6 +175,7 @@
           "lines": [
             {
               "component": "folding-bar",
+              "canonical": "folding-bar",
               "name": "Flip-up Toilet support bar",
               "variant": null,
               "qty": 2,
@@ -179,6 +186,7 @@
             },
             {
               "component": "two-way-lock",
+              "canonical": "two-way-lock",
               "name": "Two-way lock",
               "variant": null,
               "qty": 1,
@@ -189,6 +197,7 @@
             },
             {
               "component": "emergency-key-box",
+              "canonical": "emergency-key-box",
               "name": "Emergency Key box",
               "variant": null,
               "qty": 3,
@@ -232,7 +241,7 @@
       "expected": {
         "essentialRawPaise": 1643490,
         "addonRawPaise": null,
-        "essentialTotalPaise": 1699900,
+        "essentialTotalPaise": 1599900,
         "addonTotalPaise": null,
         "snapshot": {
           "version": "fixture00001",
@@ -245,6 +254,7 @@
           "lines": [
             {
               "component": "anti-slip-coating",
+              "canonical": "anti-slip-coating",
               "name": "Nanotechnology anti-slip surface treatment",
               "variant": null,
               "qty": 1,
@@ -255,6 +265,7 @@
             },
             {
               "component": "slippers-one",
+              "canonical": "slippers-one",
               "name": "EVA non-slip Bathroom slippers",
               "variant": null,
               "qty": 1,
@@ -265,6 +276,7 @@
             },
             {
               "component": "drainage-solution",
+              "canonical": "drainage-solution",
               "name": "Drainage clearance",
               "variant": null,
               "qty": 4,
@@ -300,7 +312,7 @@
       "expected": {
         "essentialRawPaise": 836105,
         "addonRawPaise": null,
-        "essentialTotalPaise": 899900,
+        "essentialTotalPaise": 799900,
         "addonTotalPaise": null,
         "snapshot": {
           "version": "fixture00001",
@@ -313,6 +325,7 @@
           "lines": [
             {
               "component": "anti-slip-coating",
+              "canonical": "anti-slip-coating",
               "name": "Nanotechnology anti-slip surface treatment",
               "variant": null,
               "qty": 1,
@@ -323,6 +336,7 @@
             },
             {
               "component": "drainage-solution",
+              "canonical": "drainage-solution",
               "name": "Drainage clearance",
               "variant": null,
               "qty": 1,
@@ -357,14 +371,14 @@
           "state": "declined",
           "qty": 1,
           "tier": "addon",
-          "variant": null
+          "variant": "Standard"
         }
       ],
       "config": null,
       "expected": {
         "essentialRawPaise": 637345,
         "addonRawPaise": null,
-        "essentialTotalPaise": 699900,
+        "essentialTotalPaise": 599900,
         "addonTotalPaise": null,
         "snapshot": {
           "version": "fixture00001",
@@ -377,6 +391,7 @@
           "lines": [
             {
               "component": "anti-slip-coating",
+              "canonical": "anti-slip-coating",
               "name": "Nanotechnology anti-slip surface treatment",
               "variant": null,
               "qty": 1,
@@ -390,21 +405,21 @@
       }
     },
     {
-      "name": "named variants, case and punctuation insensitive",
+      "name": "Long and Short vertical grab bars are separate items; a named variant is case and punctuation insensitive",
       "items": [
         {
-          "component": "vertical-grab-bars",
+          "component": "short-vertical-grab-bar",
           "state": "recommended",
           "qty": 2,
           "tier": "essential",
-          "variant": "short"
+          "variant": null
         },
         {
-          "component": "vertical-grab-bars",
+          "component": "long-vertical-grab-bar",
           "state": "recommended",
           "qty": 1,
           "tier": "essential",
-          "variant": " LONG! "
+          "variant": null
         },
         {
           "component": "angled-grab-bar",
@@ -418,7 +433,7 @@
       "expected": {
         "essentialRawPaise": 1225050,
         "addonRawPaise": null,
-        "essentialTotalPaise": 1299900,
+        "essentialTotalPaise": 1199900,
         "addonTotalPaise": null,
         "snapshot": {
           "version": "fixture00001",
@@ -430,9 +445,10 @@
           "roundUpStepPaise": 100000,
           "lines": [
             {
-              "component": "vertical-grab-bars",
-              "name": "Vertical grab bars",
-              "variant": "Short",
+              "component": "short-vertical-grab-bar",
+              "canonical": "vertical-grab-bars",
+              "name": "Short vertical grab bar",
+              "variant": null,
               "qty": 2,
               "tier": "essential",
               "unitPaise": 150000,
@@ -440,9 +456,10 @@
               "linePaise": 300000
             },
             {
-              "component": "vertical-grab-bars",
-              "name": "Vertical grab bars",
-              "variant": "Long",
+              "component": "long-vertical-grab-bar",
+              "canonical": "vertical-grab-bars",
+              "name": "Long vertical grab bar",
+              "variant": null,
               "qty": 1,
               "tier": "essential",
               "unitPaise": 180050,
@@ -451,6 +468,7 @@
             },
             {
               "component": "angled-grab-bar",
+              "canonical": "angled-grab-bar",
               "name": "L-shaped Shower grab bar",
               "variant": "Left hand",
               "qty": 1,
@@ -478,7 +496,7 @@
       "expected": {
         "essentialRawPaise": 735000,
         "addonRawPaise": null,
-        "essentialTotalPaise": 799900,
+        "essentialTotalPaise": 699900,
         "addonTotalPaise": null,
         "snapshot": {
           "version": "fixture00001",
@@ -491,6 +509,7 @@
           "lines": [
             {
               "component": "angled-grab-bar",
+              "canonical": "angled-grab-bar",
               "name": "L-shaped Shower grab bar",
               "variant": null,
               "qty": 1,
@@ -507,7 +526,7 @@
       "name": "variant required when only named rows exist",
       "items": [
         {
-          "component": "vertical-grab-bars",
+          "component": "shower-stool",
           "state": "recommended",
           "qty": 1,
           "tier": "essential",
@@ -567,14 +586,21 @@
       "error": "INVALID_ITEM"
     },
     {
-      "name": "every component",
+      "name": "every item (all 14 components, vertical grab bars as Long + Short)",
       "items": [
         {
-          "component": "vertical-grab-bars",
+          "component": "long-vertical-grab-bar",
           "state": "recommended",
           "qty": 1,
           "tier": "essential",
-          "variant": "Long"
+          "variant": null
+        },
+        {
+          "component": "short-vertical-grab-bar",
+          "state": "recommended",
+          "qty": 2,
+          "tier": "essential",
+          "variant": null
         },
         {
           "component": "angled-grab-bar",
@@ -623,7 +649,7 @@
           "state": "recommended",
           "qty": 1,
           "tier": "addon",
-          "variant": null
+          "variant": "Standard"
         },
         {
           "component": "two-way-lock",
@@ -670,10 +696,10 @@
       ],
       "config": null,
       "expected": {
-        "essentialRawPaise": 2358230,
-        "addonRawPaise": 2929820,
-        "essentialTotalPaise": 2399900,
-        "addonTotalPaise": 2999900,
+        "essentialRawPaise": 2658230,
+        "addonRawPaise": 3229820,
+        "essentialTotalPaise": 2699900,
+        "addonTotalPaise": 3199900,
         "snapshot": {
           "version": "fixture00001",
           "manpower": {
@@ -684,9 +710,10 @@
           "roundUpStepPaise": 100000,
           "lines": [
             {
-              "component": "vertical-grab-bars",
-              "name": "Vertical grab bars",
-              "variant": "Long",
+              "component": "long-vertical-grab-bar",
+              "canonical": "vertical-grab-bars",
+              "name": "Long vertical grab bar",
+              "variant": null,
               "qty": 1,
               "tier": "essential",
               "unitPaise": 180050,
@@ -694,7 +721,19 @@
               "linePaise": 180050
             },
             {
+              "component": "short-vertical-grab-bar",
+              "canonical": "vertical-grab-bars",
+              "name": "Short vertical grab bar",
+              "variant": null,
+              "qty": 2,
+              "tier": "essential",
+              "unitPaise": 150000,
+              "complimentary": false,
+              "linePaise": 300000
+            },
+            {
               "component": "angled-grab-bar",
+              "canonical": "angled-grab-bar",
               "name": "L-shaped Shower grab bar",
               "variant": null,
               "qty": 1,
@@ -705,6 +744,7 @@
             },
             {
               "component": "folding-bar",
+              "canonical": "folding-bar",
               "name": "Flip-up Toilet support bar",
               "variant": null,
               "qty": 1,
@@ -715,6 +755,7 @@
             },
             {
               "component": "anti-slip-coating",
+              "canonical": "anti-slip-coating",
               "name": "Nanotechnology anti-slip surface treatment",
               "variant": null,
               "qty": 1,
@@ -725,6 +766,7 @@
             },
             {
               "component": "anti-slip-mat-shower",
+              "canonical": "anti-slip-mat-shower",
               "name": "Shower anti-slip mat",
               "variant": null,
               "qty": 1,
@@ -735,6 +777,7 @@
             },
             {
               "component": "anti-slip-mat-post-shower",
+              "canonical": "anti-slip-mat-post-shower",
               "name": "Post-shower anti-slip mat",
               "variant": null,
               "qty": 1,
@@ -745,6 +788,7 @@
             },
             {
               "component": "raised-toilet-seat",
+              "canonical": "raised-toilet-seat",
               "name": "Raised Toilet Seat",
               "variant": null,
               "qty": 1,
@@ -755,8 +799,9 @@
             },
             {
               "component": "shower-stool",
+              "canonical": "shower-stool",
               "name": "Adjustable Shower seating stool",
-              "variant": null,
+              "variant": "Standard",
               "qty": 1,
               "tier": "addon",
               "unitPaise": 161725,
@@ -765,6 +810,7 @@
             },
             {
               "component": "two-way-lock",
+              "canonical": "two-way-lock",
               "name": "Two-way lock",
               "variant": null,
               "qty": 1,
@@ -775,6 +821,7 @@
             },
             {
               "component": "corner-safety",
+              "canonical": "corner-safety",
               "name": "Soft Corner Guards",
               "variant": null,
               "qty": 1,
@@ -785,6 +832,7 @@
             },
             {
               "component": "drainage-solution",
+              "canonical": "drainage-solution",
               "name": "Drainage clearance",
               "variant": null,
               "qty": 1,
@@ -795,6 +843,7 @@
             },
             {
               "component": "slippers-one",
+              "canonical": "slippers-one",
               "name": "EVA non-slip Bathroom slippers",
               "variant": null,
               "qty": 1,
@@ -805,6 +854,7 @@
             },
             {
               "component": "total-support-solution",
+              "canonical": "total-support-solution",
               "name": "Reinforced fixture support",
               "variant": null,
               "qty": 1,
@@ -815,6 +865,7 @@
             },
             {
               "component": "emergency-key-box",
+              "canonical": "emergency-key-box",
               "name": "Emergency Key box",
               "variant": null,
               "qty": 1,
@@ -855,7 +906,7 @@
       "expected": {
         "essentialRawPaise": 512345,
         "addonRawPaise": 686415,
-        "essentialTotalPaise": 549900,
+        "essentialTotalPaise": 499900,
         "addonTotalPaise": 699900,
         "snapshot": {
           "version": "fixture00001",
@@ -868,6 +919,7 @@
           "lines": [
             {
               "component": "anti-slip-coating",
+              "canonical": "anti-slip-coating",
               "name": "Nanotechnology anti-slip surface treatment",
               "variant": null,
               "qty": 1,
@@ -878,6 +930,7 @@
             },
             {
               "component": "two-way-lock",
+              "canonical": "two-way-lock",
               "name": "Two-way lock",
               "variant": null,
               "qty": 1,
@@ -924,6 +977,7 @@
           "lines": [
             {
               "component": "anti-slip-coating",
+              "canonical": "anti-slip-coating",
               "name": "Nanotechnology anti-slip surface treatment",
               "variant": null,
               "qty": 1,
@@ -957,7 +1011,7 @@
       "expected": {
         "essentialRawPaise": 912245,
         "addonRawPaise": null,
-        "essentialTotalPaise": 999900,
+        "essentialTotalPaise": 899900,
         "addonTotalPaise": null,
         "snapshot": {
           "version": "fixture00001",
@@ -970,6 +1024,7 @@
           "lines": [
             {
               "component": "anti-slip-coating",
+              "canonical": "anti-slip-coating",
               "name": "Nanotechnology anti-slip surface treatment",
               "variant": null,
               "qty": 1,
@@ -1001,6 +1056,20 @@
         "roundUpStepPaise": 100
       },
       "error": "INVALID_CONFIG"
+    },
+    {
+      "name": "the pre-split vertical-grab-bars key has no price (7 Dec)",
+      "items": [
+        {
+          "component": "vertical-grab-bars",
+          "state": "recommended",
+          "qty": 1,
+          "tier": "essential",
+          "variant": null
+        }
+      ],
+      "config": null,
+      "error": "UNKNOWN_PRICE"
     }
   ]
 }

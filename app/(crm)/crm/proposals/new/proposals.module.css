@@ -390,6 +390,7 @@
     grid-template-areas:
       "customer totals"
       "components totals"
+      "colour totals"
       "decision totals";
     align-items: start;
   }
@@ -410,6 +411,10 @@
 
   .decisionPanel {
     grid-area: decision;
+  }
+
+  .colourPanel {
+    grid-area: colour;
   }
 }
 
@@ -543,6 +548,17 @@ a.primary {
 .decisionPanel {
   display: grid;
   gap: 12px;
+}
+/* Grab-bar colour: one choice for the whole proposal (5 options wrap on phones). */
+.colourPanel {
+  display: grid;
+  gap: 10px;
+}
+.colourPanel .segmented {
+  flex-wrap: wrap;
+}
+.colourHint {
+  color: var(--muted, #6b6862);
 }
 .decisionPanel h3 {
   margin: 0;

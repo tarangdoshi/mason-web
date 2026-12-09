@@ -1,5 +1,5 @@
 import { defineArrayMember, defineField, defineType } from "sanity";
-import { PROPOSAL_COMPONENT_KEYS, proposalComponentName } from "../../lib/proposals/components";
+import { itemName, PROPOSAL_COMPONENT_KEYS, PROPOSAL_ITEM_KEYS } from "../../lib/proposals/components";
 import { CMO_PLACEHOLDER_PREFIX, TEMPLATE_PLACEHOLDERS, unknownPlaceholders } from "../../lib/proposals/placeholders";
 import { imageField } from "./fields";
 import { dimensionsFromAssetRef } from "./image-guidance";
@@ -49,7 +49,7 @@ const componentPhoto = {
       name: "kind",
       title: "Shows",
       type: "string",
-      options: { list: [{ title: "The product", value: "product" }, { title: "The product installed", value: "install" }], layout: "radio" },
+      options: { list: [{ title: "The product", value: "product" }, { title: "The product installed", value: "install" }, { title: "A whole-bathroom scene (never a card photo)", value: "scene" }], layout: "radio" },
       initialValue: "product",
       validation: (rule) => rule.required()
     }),
@@ -69,7 +69,7 @@ const componentPhoto = {
     prepare: ({ media, kind, colour, alt }: { media?: unknown; kind?: string; colour?: string; alt?: string }) => ({
       media: media as never,
       title: alt || "Photo",
-      subtitle: [kind === "install" ? "Installed" : "Product", colour?.replace("_", " ")].filter(Boolean).join(" · ")
+      subtitle: [kind === "install" ? "Installed" : kind === "scene" ? "Scene" : "Product", colour?.replace("_", " ")].filter(Boolean).join(" · ")
     })
   }
 };
@@ -84,7 +84,9 @@ export const componentLibrary = defineType({
       title: "Component ID",
       type: "string",
       readOnly: true,
-      options: { list: PROPOSAL_COMPONENT_KEYS.map((key) => ({ title: key, value: key })) },
+      // The 14 canonical components, plus the Long/Short vertical grab bar items (7 Dec): their own photos and copy;
+      // without them a Long/Short card uses the "vertical-grab-bars" document.
+      options: { list: [...new Set<string>([...PROPOSAL_COMPONENT_KEYS, ...PROPOSAL_ITEM_KEYS])].map((key) => ({ title: key, value: key })) },
       description: "Fixed identifier shared with the price sheet and the CRM. It cannot be changed.",
       validation: (rule) => rule.required()
     }),
@@ -97,7 +99,7 @@ export const componentLibrary = defineType({
       validation: (rule) =>
         rule.required().custom((value, context) => {
           const key = (context.document as { key?: string } | undefined)?.key;
-          const approved = key ? proposalComponentName(key) : null;
+          const approved = key ? itemName(key) : null;
           if (!approved) return "Unknown component ID.";
           return value === approved ? true : `Must read exactly “${approved}”.`;
         })
@@ -116,7 +118,7 @@ export const componentLibrary = defineType({
       name: "photos",
       title: "Photos",
       type: "array",
-      description: "Shown on the proposal card (portrait on A4, 16:9 on phones). Product shots are used before install shots; when a proposal records a grab-bar colour, a photo in that colour comes first. Without any photo here, the website's package-item photo for this component is used, then a line icon.",
+      description: "Shown on the proposal card (portrait on A4, 16:9 on phones). Product shots are used before install shots; when a proposal records a grab-bar colour, a photo in that colour comes first; among the rest, the largest photo (short side) leads. Scene photos are never used on a card. Without any photo here, the website's package-item photo for this component is used, then a line icon.",
       of: [defineArrayMember(componentPhoto)],
       validation: (rule) => rule.max(12)
     }),

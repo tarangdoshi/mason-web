@@ -1,12 +1,15 @@
 // Synthetic stand-in for the mason-api proposal endpoints (docs/proposals.md), for Playwright only.
 // Run with `node --import tsx` so it prices with the same engine as the staff screen's offline copy
 // (lib/proposals/pricing.ts, itself checked against the API engine's own outputs). Prices are made up:
-// every component ₹1,000 a unit, manpower & shipping ₹5,250, totals rounded up to …999.
+// every item ₹1,000 a unit, manpower & shipping ₹5,750 (synthetic: the 15 default units then price at ₹24,999 as
+// before the nearest rounding), totals rounded to the nearest …999 (mason-api #57).
+// Items as mason-api #58: Long/Short vertical grab bar, a proposal-level grab-bar colour, Accept needs it.
 import { createServer } from "node:http";
 import { createHash, createHmac, randomUUID, timingSafeEqual } from "node:crypto";
-import { priceProposal, DEFAULT_PRICING_CONFIG } from "../../lib/proposals/pricing.ts";
-import { PROPOSAL_COMPONENT_KEYS } from "../../lib/proposals/components.ts";
+import { priceProposal, DEFAULT_PRICING_CONFIG as API_DEFAULT_CONFIG } from "../../lib/proposals/pricing.ts";
+import { canonicalOf, isGrabBar, isGrabBarColour, optionHasGrabBar, PROPOSAL_ITEM_KEYS } from "../../lib/proposals/components.ts";
 
+const DEFAULT_PRICING_CONFIG = { ...API_DEFAULT_CONFIG, manpower: { kind: "fixed", amountPaise: 575_000 } };
 const port = Number(process.env.MOCK_API_PORT || 4410);
 const staff = {
   "e2e-admin": { id: "00000000-0000-4000-8000-000000000001", fullName: "Test Admin", email: "admin@example.test", role: "ADMIN" },
@@ -24,10 +27,8 @@ const known = (body) => {
 const priceList = {
   version: "synthetic01",
   entries: [
-    ...PROPOSAL_COMPONENT_KEYS.map((component) => ({ component, variant: null, unitPaise: 100_000 })),
-    { component: "angled-grab-bar", variant: "Left hand", unitPaise: 100_000 },
-    { component: "vertical-grab-bars", variant: "Short", unitPaise: 100_000 },
-    { component: "vertical-grab-bars", variant: "Long", unitPaise: 100_000 }
+    ...PROPOSAL_ITEM_KEYS.map((component) => ({ component, variant: null, unitPaise: 100_000 })),
+    { component: "angled-grab-bar", variant: "Left hand", unitPaise: 100_000 }
   ]
 };
 let priceListAvailable = true; // POST /__no-price-list → the price-list read answers 503 PRICE_LIST_UNAVAILABLE
@@ -54,6 +55,13 @@ function signed(req, path) {
 }
 
 class PricingRefusal extends Error {}
+/** As mason-api's zod schema: item keys (the bare pre-split "vertical-grab-bars" is refused) and the colour. */
+function invalidBody(body) {
+  if (!body || typeof body !== "object") return null;
+  if (body.colour !== undefined && body.colour !== null && !isGrabBarColour(body.colour)) return "Invalid proposal input.";
+  if (Array.isArray(body.items) && body.items.some((item) => !PROPOSAL_ITEM_KEYS.includes(item?.component))) return "Invalid proposal input.";
+  return null;
+}
 function price(items) {
   try {
     const list = priceDelta ? { ...priceList, version: "synthetic02", entries: priceList.entries.map((entry) => ({ ...entry, unitPaise: entry.unitPaise + priceDelta })) } : priceList;
@@ -65,17 +73,26 @@ function price(items) {
 }
 
 // Customer views (GET /api/v1/public/proposals/:token), made-up names only. Quote B is the 20 Nov golden quote.
-const view = (displayName, items, essentialPaise, addonPaise) => ({ displayName, proposalDate: "2026-11-20", rooms: 1, status: "shared", templateVersion: "v1", totals: { essentialPaise, addonPaise }, items, createdAt: "2026-11-20T10:00:00.000Z" });
-const row = (component, tier, qty = 1, variant = null, complimentary = false) => ({ component, state: "recommended", tier, qty, variant, complimentary });
+const view = (displayName, items, essentialPaise, addonPaise, colour = null) => ({ displayName, proposalDate: "2026-11-20", rooms: 1, status: "shared", templateVersion: "v1", totals: { essentialPaise, addonPaise }, colour, items, createdAt: "2026-11-20T10:00:00.000Z" });
+const row = (component, tier, qty = 1, variant = null, complimentary = false) => ({ component, canonical: canonicalOf(component), grabBar: isGrabBar(component), state: "recommended", tier, qty, variant, complimentary });
 const publicViews = {
   GoldenQuoteB0000000000: view("Mrs Example", [
-    row("vertical-grab-bars", "essential", 1, "Short"), row("vertical-grab-bars", "essential", 1, "Long"),
+    row("long-vertical-grab-bar", "essential"), row("short-vertical-grab-bar", "essential"),
     row("angled-grab-bar", "essential"), row("anti-slip-coating", "essential"),
     row("two-way-lock", "addon"), row("emergency-key-box", "addon"),
-    { component: "raised-toilet-seat", state: "declined", tier: "essential", qty: 1, variant: null, complimentary: false }
+    { ...row("raised-toilet-seat", "essential"), state: "declined" }
+  ], 1_399_900, 1_699_900, "rose_gold"),
+  // Quote B as stored before the 7 Dec split (vertical grab bars with Short/Long variants, no colour): the web still
+  // renders such lines as on 20 Nov, so the @golden screenshot compares against the approved 20 Nov page 1.
+  GoldenQuoteBLegacy0000: view("Mrs Example", [
+    { component: "vertical-grab-bars", state: "recommended", tier: "essential", qty: 1, variant: "Short", complimentary: false },
+    { component: "vertical-grab-bars", state: "recommended", tier: "essential", qty: 1, variant: "Long", complimentary: false },
+    row("angled-grab-bar", "essential"), row("anti-slip-coating", "essential"),
+    row("two-way-lock", "addon"), row("emergency-key-box", "addon"),
+    { ...row("raised-toilet-seat", "essential"), state: "declined" }
   ], 1_399_900, 1_699_900),
   QuoteAExample000000000: view("Mr Example", [
-    row("vertical-grab-bars", "essential", 2, "Short"), row("vertical-grab-bars", "essential", 1, "Long"),
+    row("short-vertical-grab-bar", "essential", 2), row("long-vertical-grab-bar", "essential", 1),
     row("folding-bar", "essential"), row("drainage-solution", "essential", 4, null, true), row("slippers-one", "essential", 1, null, true),
     row("shower-stool", "addon"), row("two-way-lock", "addon")
   ], 2_299_900, 2_999_900),
@@ -83,7 +100,7 @@ const publicViews = {
   NoDateExample000000000: { ...view("Mx Example", [row("anti-slip-coating", "essential")], 899_900, null), proposalDate: null },
   // Every component recommended: the longest proposal staff can build.
   AllItemsExample0000000: view("Dr Example", [
-    row("vertical-grab-bars", "essential", 2, "Short"), row("vertical-grab-bars", "essential", 1, "Long"), row("angled-grab-bar", "essential"),
+    row("long-vertical-grab-bar", "essential", 1), row("short-vertical-grab-bar", "essential", 2), row("angled-grab-bar", "essential"),
     row("folding-bar", "essential"), row("anti-slip-coating", "essential"), row("anti-slip-mat-shower", "essential"),
     row("anti-slip-mat-post-shower", "essential"), row("raised-toilet-seat", "essential"), row("corner-safety", "essential"),
     row("total-support-solution", "essential"), row("drainage-solution", "essential", 4, null, true), row("slippers-one", "essential", 1, null, true),
@@ -92,13 +109,19 @@ const publicViews = {
   // The largest proposal that still uses the regular density (6 essential cards, 2 add-on cards), every card with
   // a photo or icon at 120×160: the three A4 pages must still hold it.
   RegularMaxExample00000: view("Mrs Example", [
-    row("vertical-grab-bars", "essential", 2, "Short"), row("vertical-grab-bars", "essential", 1, "Long"), row("angled-grab-bar", "essential", 1, "Left hand"),
-    row("folding-bar", "essential"), row("anti-slip-coating", "essential"), row("raised-toilet-seat", "essential"), row("corner-safety", "essential", 4),
+    row("long-vertical-grab-bar", "essential", 1), row("short-vertical-grab-bar", "essential", 2), row("angled-grab-bar", "essential", 1, "Left hand"),
+    row("folding-bar", "essential"), row("anti-slip-coating", "essential"), row("corner-safety", "essential", 4),
     row("shower-stool", "addon"), row("two-way-lock", "addon")
+  ], 2_599_900, 3_299_900, "black"),
+  // Four add-ons: compact 60×80 cards, still sharing page 3 with the next steps (3 pages).
+  FourAddonsExample00000: view("Ms Example", [
+    row("short-vertical-grab-bar", "essential", 2), row("angled-grab-bar", "essential"), row("folding-bar", "essential"),
+    row("anti-slip-coating", "essential"), row("raised-toilet-seat", "essential"), row("corner-safety", "essential"),
+    row("shower-stool", "addon"), row("two-way-lock", "addon"), row("emergency-key-box", "addon"), row("anti-slip-mat-shower", "addon")
   ], 2_599_900, 3_299_900),
-  // One add-on card more per row than regular holds: compact, and page 3 must still fit with 6 add-ons.
+  // Six add-ons: the add-on gets page 3 to itself at 60×80 and the next steps move to a 4th page.
   SixAddonsExample000000: view("Mr Example", [
-    row("vertical-grab-bars", "essential", 2, "Short"), row("angled-grab-bar", "essential"), row("folding-bar", "essential"),
+    row("short-vertical-grab-bar", "essential", 2), row("angled-grab-bar", "essential"), row("folding-bar", "essential"),
     row("anti-slip-coating", "essential"), row("raised-toilet-seat", "essential"), row("corner-safety", "essential"),
     row("shower-stool", "addon"), row("two-way-lock", "addon"), row("emergency-key-box", "addon"),
     row("anti-slip-mat-shower", "addon"), row("anti-slip-mat-post-shower", "addon"), row("total-support-solution", "addon")
@@ -136,7 +159,7 @@ createServer(async (req, res) => {
     if (!found) return send(res, 404, { error: "Proposal not found." });
     if (events) return send(res, 202, { data: { recorded: true } });
     if (publicViews[token]) return send(res, 200, { data: found });
-    return send(res, 200, { data: { displayName: found.displayName, proposalDate: found.proposalDate ?? "2026-11-20", rooms: found.rooms, status: "shared", templateVersion: "v1", totals: { essentialPaise: found.essentialTotalPaise, addonPaise: found.addonTotalPaise }, items: found.items.map((item) => ({ ...item, complimentary: item.component === "slippers-one" })) } });
+    return send(res, 200, { data: { displayName: found.displayName, proposalDate: found.proposalDate ?? "2026-11-20", rooms: found.rooms, status: "shared", templateVersion: "v1", totals: { essentialPaise: found.essentialTotalPaise, addonPaise: found.addonTotalPaise }, colour: found.colour ?? null, items: found.items.map((item) => ({ ...item, canonical: canonicalOf(item.component), grabBar: isGrabBar(item.component), complimentary: item.component === "slippers-one" })) } });
   }
   const user = staff[(req.headers.authorization || "").replace("Bearer ", "")];
   if (!user) return send(res, 401, { error: "Unauthorized" });
@@ -152,7 +175,7 @@ createServer(async (req, res) => {
     entry.status = typeof match === "string" && match.split(",").map((value) => value.trim().replace(/^W\//, "")).includes(etag) ? 304 : 200;
     if (entry.status === 304) { res.writeHead(304, { etag, "cache-control": "private, no-cache" }); return res.end(); }
     res.writeHead(200, { "content-type": "application/json", etag, "cache-control": "private, no-cache" });
-    return res.end(JSON.stringify({ data: { ...priceList, config: DEFAULT_PRICING_CONFIG } }));
+    return res.end(JSON.stringify({ data: { ...priceList, items: PROPOSAL_ITEM_KEYS.map((key) => ({ key, canonical: canonicalOf(key), grabBar: isGrabBar(key) })), colours: ["black", "gold", "rose_gold", "silver"], config: DEFAULT_PRICING_CONFIG } }));
   }
   const match = url.pathname.match(/^\/api\/v1\/internal\/proposals(?:\/([0-9a-f-]{36}))?(?:\/(price|override|share|accept|lost))?$/);
   if (!match) return send(res, 404, { error: "Not found" });
@@ -189,6 +212,8 @@ createServer(async (req, res) => {
 
   function handleWrite(respond) {
   const send = (_res, status, data) => respond(status, data);
+  const invalid = invalidBody(body);
+  if (invalid && (req.method === "POST" && !id || req.method === "PATCH")) return send(res, 400, { error: invalid, code: "INVALID_INPUT" });
   if (!id && req.method === "POST") {
     const proposal = { id: randomUUID(), status: "DRAFT", shareToken: randomUUID().replace(/-/g, "").slice(0, 22), ...known(body), essentialTotalPaise: null, addonTotalPaise: null, priceListVersion: null, override: null };
     proposals.set(proposal.id, proposal);
@@ -216,6 +241,7 @@ createServer(async (req, res) => {
     }
     if (proposal.status !== "SHARED") return send(res, 409, { error: "Only a shared proposal can be accepted.", code: "NOT_SHARED" });
     if (option === "essential_addon" && proposal.addonTotalPaise === null) return send(res, 422, { error: "This proposal has no Add-on option.", code: "NO_ADDON" });
+    if (!proposal.colour && optionHasGrabBar(proposal.items, option)) return send(res, 422, { error: "Choose the grab-bar colour before accepting this option.", code: "COLOUR_REQUIRED" });
     Object.assign(proposal, { status: "ACCEPTED", acceptedOption: option, commercialCaseId: randomUUID() });
     return send(res, 200, { data: { proposal, commercialCaseId: proposal.commercialCaseId } });
   }
@@ -226,13 +252,18 @@ createServer(async (req, res) => {
     Object.assign(proposal, { status: "LOST", lost: { reason: body.reason, note: body.note ?? null } });
     return send(res, 200, { data: proposal });
   }
-  if (!action && req.method === "PATCH" && proposal.status !== "DRAFT") return send(res, 409, { error: "Only a draft proposal can be changed." });
+  // As mason-api #58: a PATCH whose body is only {colour} is allowed on a SHARED proposal too (no re-price, link kept).
+  const colourOnly = body && Object.keys(body).length > 0 && Object.keys(body).every((name) => name === "colour");
+  if (!action && req.method === "PATCH" && !(proposal.status === "DRAFT" || (colourOnly && proposal.status === "SHARED"))) {
+    return send(res, 409, { error: colourOnly ? "The colour can be changed only on a draft or shared proposal." : "Only a draft proposal can be edited.", code: "NOT_DRAFT" });
+  }
   if (!action && req.method === "PATCH" && failNextPatch) {
     failNextPatch = false;
     return send(res, 500, { error: "Proposal request could not be completed." });
   }
   if (!action && req.method === "PATCH") {
-    Object.assign(proposal, known(body), { essentialTotalPaise: null, addonTotalPaise: null, override: null, priceSnapshot: null });
+    const repriceNeeded = body.items !== undefined || body.rooms !== undefined;
+    Object.assign(proposal, known(body), repriceNeeded ? { essentialTotalPaise: null, addonTotalPaise: null, override: null, priceSnapshot: null } : {});
     return send(res, 200, { data: proposal });
   }
   if (action === "price" && failNextPrice) {

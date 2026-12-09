@@ -10,9 +10,12 @@
  *   line          = unit price × qty, for recommended items only
  *   essentialRaw  = Σ essential lines + Σ complimentary lines (any tier) + manpower & shipping
  *   addonRaw      = essentialRaw + Σ non-complimentary add-on lines
- *   totals        = each rounded UP to the next k·step − ₹1 (step ₹1,000 gives …999). No GST.
+ *   totals        = each rounded to the NEAREST k·step − ₹1 (step ₹1,000 gives …999; exactly halfway goes up;
+ *                   never below step − ₹1). No GST. CTO rule, 1 Dec (mason-api #57).
+ *   lines         = carry the item key (`component`: Long/Short vertical grab bar are separate items since 7 Dec,
+ *                   mason-api #58) and the reporting component (`canonical`, one of the 14).
  */
-import { proposalComponentName } from "./components";
+import { canonicalOf, itemName } from "./components";
 
 export type PriceEntry = { component: string; variant: string | null; unitPaise: number };
 export type PriceList = { version: string; entries: PriceEntry[] };
@@ -29,7 +32,7 @@ export type PricingItem = {
 };
 
 export type PricedLine = {
-  component: string; name: string; variant: string | null; qty: number; tier: "essential" | "addon";
+  component: string; canonical: string; name: string; variant: string | null; qty: number; tier: "essential" | "addon";
   unitPaise: number; complimentary: boolean; linePaise: number;
 };
 
@@ -63,15 +66,31 @@ export function normaliseLabel(value: string): string {
   return value.normalize("NFKC").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 }
 
-export function roundUpToNines(amountPaise: number, stepPaise: number): number {
+/** The nearest k·step − ₹1 (k ≥ 1) to the amount; exactly halfway goes up. A step of 0 leaves the amount unchanged.
+    Same integer arithmetic as mason-api `roundToNines` (13,813 → 13,999; 30,316.50 → 29,999). */
+export function roundToNines(amountPaise: number, stepPaise: number): number {
   if (!Number.isSafeInteger(amountPaise) || amountPaise < 0) throw new PricingError("INVALID_CONFIG", "Amount must be non-negative paise.");
   if (stepPaise === 0) return amountPaise;
   if (!Number.isSafeInteger(stepPaise) || stepPaise <= ONE_RUPEE) throw new PricingError("INVALID_CONFIG", "Rounding step must exceed ₹1.");
-  return Math.ceil((amountPaise + ONE_RUPEE) / stepPaise) * stepPaise - ONE_RUPEE;
+  const shifted = amountPaise + ONE_RUPEE;
+  const lower = Math.floor(shifted / stepPaise);
+  const remainder = shifted - lower * stepPaise;
+  const k = Math.max(1, remainder * 2 >= stepPaise ? lower + 1 : lower);
+  return k * stepPaise - ONE_RUPEE;
+}
+
+/** Long/Short of a price-list row written before the split ("vertical-grab-bars" with variant Short/Long), as
+    mason-api `legacyVerticalItem` reads archived lists; null for any other row. */
+export function legacyVerticalItem(component: string, variant: string | null | undefined): "long-vertical-grab-bar" | "short-vertical-grab-bar" | null {
+  if (component !== "vertical-grab-bars" || typeof variant !== "string") return null;
+  const wanted = normaliseLabel(variant);
+  return wanted === "short" ? "short-vertical-grab-bar" : wanted === "long" ? "long-vertical-grab-bar" : null;
 }
 
 export function findPriceEntry(list: PriceList, component: string, variant?: string | null): PriceEntry {
-  const rows = list.entries.filter((entry) => entry.component === component);
+  let rows = list.entries.filter((entry) => entry.component === component);
+  // A price list cached on the tablet before the split still prices Long/Short (refreshed when next online).
+  if (!rows.length) rows = list.entries.filter((entry) => legacyVerticalItem(entry.component, entry.variant) === component).map((entry) => ({ ...entry, component, variant: null }));
   if (!rows.length) throw new PricingError("UNKNOWN_PRICE", `No price for ${component}.`);
   if (variant?.trim()) {
     const wanted = normaliseLabel(variant);
@@ -100,7 +119,7 @@ export function priceProposal(items: PricingItem[], list: PriceList, config: Pri
     if (item.state !== "recommended") continue;
     const entry = findPriceEntry(list, item.component, item.variant);
     lines.push({
-      component: item.component, name: proposalComponentName(item.component) ?? item.component, variant: entry.variant, qty: item.qty, tier: item.tier,
+      component: item.component, canonical: canonicalOf(item.component) ?? item.component, name: itemName(item.component) ?? item.component, variant: entry.variant, qty: item.qty, tier: item.tier,
       unitPaise: entry.unitPaise, complimentary: item.complimentary === true, linePaise: entry.unitPaise * item.qty
     });
   }
@@ -113,8 +132,8 @@ export function priceProposal(items: PricingItem[], list: PriceList, config: Pri
   return {
     essentialRawPaise,
     addonRawPaise,
-    essentialTotalPaise: roundUpToNines(essentialRawPaise, config.roundUpStepPaise),
-    addonTotalPaise: addonRawPaise === null ? null : roundUpToNines(addonRawPaise, config.roundUpStepPaise),
+    essentialTotalPaise: roundToNines(essentialRawPaise, config.roundUpStepPaise),
+    addonTotalPaise: addonRawPaise === null ? null : roundToNines(addonRawPaise, config.roundUpStepPaise),
     snapshot: { version: list.version, manpower: config.manpower, manpowerPaise: manpower, roundUpStepPaise: config.roundUpStepPaise, lines }
   };
 }

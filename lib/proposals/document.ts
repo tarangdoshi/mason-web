@@ -1,6 +1,6 @@
 import type { TemplateSeed } from "../../content/proposals/seed";
 import { CMO_PLACEHOLDER_PREFIX } from "./placeholders";
-import { proposalComponentName, PROPOSAL_COMPONENT_KEYS, type ProposalComponentKey } from "./components";
+import { canonicalOf, colourLine, isGrabBar, itemName, itemOrder, type ProposalComponentKey } from "./components";
 import { choosePhoto, croppedUrl, PHONE_CROP, PORTRAIT_CROP, type LibraryPhoto, type SitePhoto } from "./photos";
 
 /* The customer-facing proposal document (3 A4 pages), built from the API's proposal view plus the Sanity copy.
@@ -15,7 +15,11 @@ export const SHARE_TOKEN_PATTERN = /^[A-Za-z0-9_-]{22}$/;
 
 /** mason-api `GET /api/v1/public/proposals/:token` → `data` (docs/proposals.md). */
 export type ProposalViewItem = {
+  /** The item key (Long/Short vertical grab bar are separate items since 7 Dec). */
   component: string;
+  /** Sent by mason-api since #58: the reporting component and whether the item takes the grab-bar colour. */
+  canonical?: string;
+  grabBar?: boolean;
   name?: string;
   state: "recommended" | "present" | "declined";
   tier: "essential" | "addon";
@@ -30,9 +34,9 @@ export type ProposalView = {
   status: string;
   totals: { essentialPaise: number | null; addonPaise: number | null };
   items: ProposalViewItem[];
-  /** The grab bars' finish, when the proposal records one (black, gold, rose_gold, silver): photos in that colour
-      come first. mason-api does not send it yet; until it does, any photo is used. */
-  grabBarColour?: string | null;
+  /** The proposal's grab-bar colour (mason-api `colour`: black, gold, rose_gold, silver; null = "to be chosen").
+      Photos in that colour come first, and grab-bar cards say "Colour: …". */
+  colour?: string | null;
 };
 
 export type TemplateContent = TemplateSeed;
@@ -42,7 +46,12 @@ export type ComponentContent = { benefitLine?: string | null; photos?: LibraryPh
 export type ProposalContent = { template: TemplateContent; components: Partial<Record<string, ComponentContent>> };
 
 export type DocItem = {
-  key: ProposalComponentKey;
+  /** The item key (e.g. long-vertical-grab-bar). */
+  key: string;
+  /** The canonical component (its line icon). */
+  iconKey: ProposalComponentKey;
+  /** Takes the proposal's grab-bar colour: the card says "Colour: …". */
+  grabBar: boolean;
   name: string;
   qty: number;
   /** e.g. "1 short, 1 long"; null when no item carries a variant. */
@@ -70,6 +79,8 @@ export type ProposalDoc = {
   disclaimer: string;
   /** Components whose benefit line is not written yet (left blank on the page, flagged to staff). */
   missingBenefitLines: string[];
+  /** "Colour: Rose Gold" / "Colour: to be chosen" when the document lists a grab bar; null otherwise. */
+  colourLine: string | null;
 };
 
 /** "₹13,999": Indian digit grouping, done by hand so server and browser render identical text. */
@@ -131,18 +142,37 @@ export function componentPhoto(library: ComponentContent | undefined, colour?: s
     : { photoUrl: null, photoPhoneUrl: null, photoAlt: "" };
 }
 
+/** An item's copy and photos: its own componentLibrary entry first, then its canonical component's (Long/Short
+    vertical grab bar fall back to "Vertical grab bars"); the library photos of the first that has any, else the
+    first website photo. */
+export function itemContent(content: ProposalContent["components"], key: string): ComponentContent | undefined {
+  const own = content[key];
+  const canonical = canonicalOf(key);
+  const base = canonical && canonical !== key ? content[canonical] : undefined;
+  if (!base) return own;
+  const photosOf = (entry: ComponentContent | undefined) => entry?.photos?.length ? entry.photos : entry?.photoUrl ? [{ url: entry.photoUrl, kind: "product" }] : [];
+  const ownPhotos = photosOf(own);
+  return {
+    benefitLine: usable(own?.benefitLine) ?? base.benefitLine ?? null,
+    photos: ownPhotos.length ? ownPhotos : photosOf(base),
+    sitePhoto: own?.sitePhoto ?? base.sitePhoto ?? null
+  };
+}
+
 function group(rows: ProposalViewItem[], content: ProposalContent["components"], missing: Set<string>, colour?: string | null): DocItem[] {
   const byKey = new Map<string, ProposalViewItem[]>();
   for (const row of rows) byKey.set(row.component, [...(byKey.get(row.component) ?? []), row]);
-  const ordered = [...byKey.keys()].sort((a, b) => PROPOSAL_COMPONENT_KEYS.indexOf(a as ProposalComponentKey) - PROPOSAL_COMPONENT_KEYS.indexOf(b as ProposalComponentKey));
+  const ordered = [...byKey.keys()].sort((a, b) => itemOrder(a) - itemOrder(b));
   return ordered.map((key) => {
     const list = byKey.get(key)!;
-    const library = content[key];
+    const library = itemContent(content, key);
     const benefit = usable(library?.benefitLine);
     if (!benefit) missing.add(key);
     return {
-      key: key as ProposalComponentKey,
-      name: proposalComponentName(key) ?? list[0].name ?? key, // canonical name always wins
+      key,
+      iconKey: canonicalOf(key) ?? (key as ProposalComponentKey),
+      grabBar: list[0].grabBar ?? isGrabBar(key),
+      name: itemName(key) ?? list[0].name ?? key, // the approved name always wins
       qty: list.reduce((sum, row) => sum + row.qty, 0),
       variants: variantSummary(list),
       benefit,
@@ -154,10 +184,10 @@ function group(rows: ProposalViewItem[], content: ProposalContent["components"],
 
 export function buildProposalDoc(view: ProposalView, content: ProposalContent): ProposalDoc {
   if (view.totals.essentialPaise === null) throw new Error("The proposal is not priced.");
-  const recommended = view.items.filter((item) => item.state === "recommended" && proposalComponentName(item.component) !== null);
+  const recommended = view.items.filter((item) => item.state === "recommended" && itemName(item.component) !== null);
   const missing = new Set<string>();
-  const essentialAll = group(recommended.filter((item) => item.tier === "essential"), content.components, missing, view.grabBarColour);
-  const addon = view.totals.addonPaise === null ? [] : group(recommended.filter((item) => item.tier === "addon"), content.components, missing, view.grabBarColour);
+  const essentialAll = group(recommended.filter((item) => item.tier === "essential"), content.components, missing, view.colour);
+  const addon = view.totals.addonPaise === null ? [] : group(recommended.filter((item) => item.tier === "addon"), content.components, missing, view.colour);
   const essentialPrice = formatPrice(view.totals.essentialPaise);
   const addonPrice = view.totals.addonPaise === null || addon.length === 0 ? null : formatPrice(view.totals.addonPaise);
   const addonName = content.template.addonName?.trim() || "Safety Add-on";
@@ -178,7 +208,8 @@ export function buildProposalDoc(view: ProposalView, content: ProposalContent): 
     addon: addonPrice ? addon : [],
     copy,
     disclaimer: copy.disclaimer?.trim() || APPROVED_DISCLAIMER,
-    missingBenefitLines: [...missing].map((key) => proposalComponentName(key) ?? key)
+    missingBenefitLines: [...missing].map((key) => itemName(key) ?? key),
+    colourLine: [...essentialAll, ...(addonPrice ? addon : [])].some((item) => item.grabBar) ? colourLine(view.colour) : null
   };
 }
 
@@ -190,6 +221,15 @@ export const COMPACT_ABOVE_LINES = 9;
     Playwright "largest regular-density proposal" test. */
 export const REGULAR_MAX_ESSENTIAL_CARDS = 6;
 export const REGULAR_MAX_ADDON_CARDS = 2;
+
+/** Add-on cards that share page 3 with the price strip and "What happens next" (two rows of compact 60×80 cards,
+    CTO 8 Dec). With more, the add-on part gets page 3 to itself and the next steps move to a 4th page. */
+export const ADDON_CARDS_ON_SHARED_PAGE = 4;
+
+/** 3 A4 pages, or 4 when the add-on has more cards than page 3 can share. */
+export function documentPages(doc: ProposalDoc): 3 | 4 {
+  return doc.addon.length > ADDON_CARDS_ON_SHARED_PAGE ? 4 : 3;
+}
 
 export function documentDensity(doc: ProposalDoc): "regular" | "compact" {
   const optionA = doc.essential.length + doc.complimentary.length + doc.copy.optionsPage.includedLines.length;
@@ -203,11 +243,12 @@ export function optionLine(item: DocItem): string {
   return `${item.name}${item.qty > 1 ? ` × ${item.qty}` : ""}${item.variants ? ` (${item.variants})` : ""}`;
 }
 
-/** Page-2/3 card body: "1 short and 1 long. Support at key standing and movement points." */
-export function cardBody(item: DocItem): string {
+/** Page-2/3 card body: "Colour: Rose Gold. Support at key standing and movement points." (the colour on grab-bar
+    cards only, from `doc.colourLine`). */
+export function cardBody(item: DocItem, colour: string | null = null): string {
   const parts = item.variants?.split(", ") ?? [];
   const variants = parts.length > 1 ? `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}` : parts[0];
-  return [variants ? `${variants}.` : null, item.benefit].filter(Boolean).join(" ");
+  return [item.grabBar && colour ? `${colour}.` : null, variants ? `${variants}.` : null, item.benefit].filter(Boolean).join(" ");
 }
 
 /* ---------- Staff side: the same view shape from GET /internal/proposals/:id ---------- */
@@ -223,7 +264,7 @@ export type StaffProposal = {
   essentialTotalPaise: number | null;
   addonTotalPaise: number | null;
   override?: { essentialPaise?: number; addonPaise?: number } | null;
-  grabBarColour?: string | null;
+  colour?: string | null;
 };
 
 /** Mirrors mason-api `publicView`: priced lines pair positionally with the recommended items; override applied. */
@@ -247,7 +288,7 @@ export function viewFromStaffProposal(proposal: StaffProposal): ProposalView {
       addonPaise: proposal.addonTotalPaise === null ? null : (override?.addonPaise ?? proposal.addonTotalPaise)
     },
     items,
-    grabBarColour: proposal.grabBarColour ?? null
+    colour: proposal.colour ?? null
   };
 }
 

@@ -3,19 +3,20 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
-import { proposalComponentName } from "../lib/proposals/components";
+import { itemName } from "../lib/proposals/components";
 import { jpegSize, ORDER_FILE, parsePhotoFilename, planImport, type PlanRow } from "./proposals-import-photos";
 
 /* `pnpm proposals:prepare-photos <source> <out>` (CTO, 7 Dec): turns the founder's Drive download into files the
    import script accepts, and writes a contact sheet for the founder to check BEFORE any --apply.
    - Drive files are mapped by their name prefix (PREFIX_MAP); DNU*, IMG_* and *About* are skipped, as is anything
      unmapped. Sub-folders (from-proposal/, from-catalogue/) hold files already named
-     <key>[_<colour>]_<product|install>_<nn>.jpg.
+     <key>[_<colour>]_<product|install|scene>_<nn>.jpg ("vertical-grab-bar-short/long" become the Long/Short items).
    - Every photo is re-encoded as JPEG, long side ≤ 2000 px, with all metadata (EXIF, GPS) dropped. HEIC is decoded
      with macOS `sips` first (the prebuilt sharp has no HEVC decoder).
-   - Source order (CTO, 7 Dec), which decides the lead photo: from-catalogue/ → from-proposal/ → any other
-     sub-folder → the Drive files at the top level. Numbering (_01, _02…) follows it, and <out>/photos/.import-order
-     tells the import to append in that order.
+   - Lead photo (CTO, 8 Dec): within a component, kind and colour, the largest short side; source order only breaks
+     ties (from-catalogue/ → from-proposal/ → any other sub-folder → the Drive files at the top level). Numbering
+     (_01, _02…) follows that order, and <out>/photos/.import-order tells the import to append in it.
+   - RETAG corrects the kind of named files (a whole-bathroom shot is a "scene": stored, never a card photo).
    - Kind is "install" when the Drive name says install/installed/fitted, else "product"; a colour word in the name
      (black, gold, rose gold, silver) is kept. Both show on the contact sheet so the founder can correct them.
    Reads nothing from Sanity and writes only to <out>. */
@@ -36,6 +37,25 @@ export const LONG_SIDE_MAX = 2000;
 /** Lead-photo order of the pre-named sub-folders (CTO, 7 Dec); the Drive files at the top level come last. */
 export const SOURCE_ORDER = ["from-catalogue", "from-proposal"];
 const IMAGE = /\.(heic|heif|jpe?g|png)$/i;
+/** Kind corrections for pre-named files, by "<folder>/<name without extension>" (CTO, 8 Dec). */
+export const RETAG: Record<string, "product" | "install" | "scene"> = {
+  "from-catalogue/vertical-grab-bars_rose_gold_install_01": "scene"
+};
+
+export type Candidate = { key: string; colour: string | null; kind: string; width: number; height: number; sourceRank: number };
+
+/** Lead-first order: groups (key, kind, colour) in order of first appearance; inside a group the largest short side
+    first, then source order. Returns the candidates' indices. */
+export function leadOrder(candidates: Candidate[]): number[] {
+  const groupOf = (item: Candidate) => `${item.key}|${item.kind}|${item.colour ?? ""}`;
+  const firstSeen = new Map<string, number>();
+  candidates.forEach((item) => { if (!firstSeen.has(groupOf(item)) || firstSeen.get(groupOf(item))! > item.sourceRank) firstSeen.set(groupOf(item), item.sourceRank); });
+  const short = (item: Candidate) => Math.min(item.width, item.height);
+  return candidates.map((_, index) => index).sort((a, b) => {
+    const x = candidates[a], y = candidates[b];
+    return firstSeen.get(groupOf(x))! - firstSeen.get(groupOf(y))! || groupOf(x).localeCompare(groupOf(y)) || short(y) - short(x) || x.sourceRank - y.sourceRank;
+  });
+}
 
 export type DriveDecision =
   | { file: string; action: "map"; key: string; kind: "product" | "install"; colour: string | null }
@@ -95,10 +115,15 @@ const escape = (value: string) => value.replace(/[&<>"]/g, (char) => ({ "&": "&a
 type SheetRow = { source: string; name: string; thumb: string | null; plan: PlanRow | null; note: string; size: string };
 
 function contactSheet(rows: SheetRow[], skipped: { file: string; reason: string }[]): string {
+  // LEAD: the first ready (not rejected or skipped) card photo of each component, kind and colour.
+  const leadGroups = new Set<string>();
   const cards = rows.map((row) => {
     const parsed = parsePhotoFilename(row.name);
-    const component = "error" in parsed ? "?" : `${proposalComponentName(parsed.key) ?? parsed.key}`;
-    const meta = "error" in parsed ? parsed.error : `${parsed.kind}${parsed.colour ? ` · ${parsed.colour.replace("_", " ")}` : ""}`;
+    const group = "error" in parsed ? null : `${parsed.key}|${parsed.kind}|${parsed.colour ?? ""}`;
+    const lead = group !== null && !("error" in parsed) && parsed.kind !== "scene" && row.plan?.action === "upload" && !leadGroups.has(group);
+    if (lead) leadGroups.add(group!);
+    const component = "error" in parsed ? "?" : `${itemName(parsed.key) ?? parsed.key}`;
+    const meta = "error" in parsed ? parsed.error : `${parsed.kind === "scene" ? "scene (never a card photo)" : parsed.kind}${parsed.colour ? ` · ${parsed.colour.replace("_", " ")}` : ""}${lead ? " · LEAD" : ""}`;
     const status = row.plan ? (row.plan.action === "upload" ? "ready" : `${row.plan.action.toUpperCase()}: ${row.plan.reason}`) : "";
     const bad = row.plan && row.plan.action !== "upload";
     return `<figure class="${bad ? "bad" : ""}">${row.thumb ? `<img src="${row.thumb}" alt="">` : "<div class=none>no preview</div>"}
@@ -112,7 +137,7 @@ figure{margin:0;background:#f0ede8;border-radius:12px;padding:10px}figure.bad{ou
 img,.none{width:100%;aspect-ratio:3/4;object-fit:cover;border-radius:8px;background:#ddd;display:grid;place-items:center}
 figcaption{display:flex;flex-direction:column;gap:2px;margin-top:8px}code{font-size:11px;word-break:break-all}small{color:#6b6862}.px{font-variant-numeric:tabular-nums;font-weight:600}
 </style></head><body><h1>Proposal photos: contact sheet (dry run, nothing uploaded)</h1>
-<p>${rows.length} photo(s) mapped, ${skipped.length} file(s) skipped. Shown in import order (from-catalogue → from-proposal → Drive): within a component, colour and kind, the first is the lead photo. Check each photo's component, product/install, colour and size; rename the source file or tell the web lane to correct any before <code>--apply</code>.</p>
+<p>${rows.length} photo(s) mapped, ${skipped.length} file(s) skipped. Shown in import order: within a component, kind and colour, the photo with the largest short side leads (marked LEAD, numbered _01); source order (from-catalogue → from-proposal → Drive) only breaks ties. Scene photos are stored but never shown on a card. Check each photo's component, product/install, colour and size; rename the source file or tell the web lane to correct any before <code>--apply</code>.</p>
 <main>${cards}</main><h2>Skipped</h2><ul>${skips || "<li>none</li>"}</ul></body></html>`;
 }
 
@@ -135,7 +160,7 @@ async function main() {
   const rows: SheetRow[] = [];
   const skipped: { file: string; reason: string }[] = [];
 
-  const work: { source: string; full: string; name: string | null }[] = [];
+  const work: { source: string; full: string; key: string; colour: string | null; kind: string }[] = [];
   // Sub-folders hold files already named canonically: from-catalogue first, then from-proposal, then any other.
   const folders = readdirSync(source).filter((folder) => !folder.startsWith(".") && statSync(path.join(source, folder)).isDirectory());
   const folderRank = (folder: string) => { const at = SOURCE_ORDER.indexOf(folder); return at === -1 ? SOURCE_ORDER.length : at; };
@@ -145,7 +170,8 @@ async function main() {
       if (file.startsWith(".") || !statSync(path.join(dir, file)).isFile()) continue;
       const parsed = parsePhotoFilename(file.replace(/\.(heic|heif|png|jpeg)$/i, ".jpg"));
       if ("error" in parsed) { skipped.push({ file: `${folder}/${file}`, reason: parsed.error }); continue; }
-      work.push({ source: `${folder}/${file}`, full: path.join(dir, file), name: canonicalName(parsed.key, parsed.colour, parsed.kind, taken) });
+      const kind = RETAG[`${folder}/${file.replace(/\.[^.]+$/, "")}`] ?? parsed.kind;
+      work.push({ source: `${folder}/${file}`, full: path.join(dir, file), key: parsed.key, colour: parsed.colour, kind });
     }
   }
   // Then the Drive download, mapped by name prefix.
@@ -154,21 +180,29 @@ async function main() {
     if (file.startsWith(".") || !statSync(full).isFile()) continue;
     const decision = mapDriveFile(file);
     if (decision.action === "skip") { skipped.push({ file, reason: decision.reason }); continue; }
-    work.push({ source: file, full, name: canonicalName(decision.key, decision.colour, decision.kind, taken) });
+    work.push({ source: file, full, key: decision.key, colour: decision.colour, kind: decision.kind });
   }
 
-  for (const item of work) {
+  // Convert everything first: the lead photo depends on the converted size.
+  const converted: { item: (typeof work)[number]; jpeg: Buffer; width: number; height: number; rank: number }[] = [];
+  for (const [rank, item] of work.entries()) {
     try {
       const jpeg = await toJpeg(sharp, item.full, scratch);
-      writeFileSync(path.join(photos, item.name!), jpeg);
-      const thumb = await sharp(jpeg).resize({ width: 320, height: 427, fit: "cover" }).jpeg({ quality: 70 }).toBuffer();
       const size = jpegSize(jpeg);
-      rows.push({ source: item.source, name: item.name!, thumb: `data:image/jpeg;base64,${thumb.toString("base64")}`, plan: null, note: "", size: size ? `${size.width} × ${size.height} px` : "size unknown" });
+      converted.push({ item, jpeg, width: size?.width ?? 0, height: size?.height ?? 0, rank });
     } catch (error) {
       skipped.push({ file: item.source, reason: `could not convert (${error instanceof Error ? error.message.split("\n")[0] : "unknown"})` });
     }
   }
   rmSync(scratch, { recursive: true, force: true });
+
+  for (const index of leadOrder(converted.map(({ item, width, height, rank }) => ({ key: item.key, colour: item.colour, kind: item.kind, width, height, sourceRank: rank })))) {
+    const { item, jpeg, width, height } = converted[index];
+    const name = canonicalName(item.key, item.colour, item.kind, taken);
+    writeFileSync(path.join(photos, name), jpeg);
+    const thumb = await sharp(jpeg).resize({ width: 320, height: 427, fit: "cover" }).jpeg({ quality: 70 }).toBuffer();
+    rows.push({ source: item.source, name, thumb: `data:image/jpeg;base64,${thumb.toString("base64")}`, plan: null, note: "", size: width ? `${width} × ${height} px` : "size unknown" });
+  }
 
   // The same checks the import makes (name, size, duplicates within the folder); Sanity is not read here.
   const order = rows.map((row) => row.name);

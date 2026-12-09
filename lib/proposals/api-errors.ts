@@ -8,6 +8,8 @@ import { ApiError } from "../api";
     earlier admin decision or payment on the case. */
 export const ASK_ADMIN = "Ask Tarang or Pranay to approve.";
 export const COLLECTION_GUARD = "An earlier proposal has a payment; ask an admin.";
+/** 422 COLOUR_REQUIRED (mason-api #58): the chosen option includes a grab bar and the proposal has no colour. */
+export const COLOUR_REQUIRED_MESSAGE = "Choose the grab-bar colour before accepting this option.";
 
 const ASK_ADMIN_CODES = new Set([
   "ADMIN_REQUIRED_OVERRIDE",
@@ -48,6 +50,7 @@ export function codedMessage(error: unknown): string | null {
   if (!code) return null;
   if (ASK_ADMIN_CODES.has(code)) return ASK_ADMIN;
   if (code === "COLLECTION_ON_EARLIER_PROPOSAL") return COLLECTION_GUARD;
+  if (code === "COLOUR_REQUIRED") return COLOUR_REQUIRED_MESSAGE;
   if (isRetryLater(error)) return "The server is still finishing this request. It will be tried again shortly.";
   if (code === "IDEMPOTENCY_KEY_REUSED") return "This change clashed with an earlier one. Reload the proposal and try again.";
   if (code === "PRICE_LIST_UNAVAILABLE") return "The price list is unavailable. Totals will appear once it loads.";
@@ -60,7 +63,7 @@ export function codedMessage(error: unknown): string | null {
 
 const KEY_PATTERN = /^[A-Za-z0-9_.:-]{8,128}$/;
 
-export type IdempotentStep = "create" | "save" | "share" | "accept" | "lost";
+export type IdempotentStep = "create" | "save" | "colour" | "share" | "accept" | "lost";
 
 /** The header for one step of an item, or none when the base key is missing or malformed. */
 export function idempotencyHeaders(base: string | null | undefined, step: IdempotentStep): Record<string, string> {

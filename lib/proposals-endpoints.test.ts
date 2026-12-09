@@ -65,6 +65,7 @@ test("queue: one key per item, the same on every retry; a merged newer draft is 
       calls += 1;
       return calls < 3 ? { status: "offline" } : { status: "done", id: "srv-1" };
     },
+    async colour(_id, _c, key) { keys.push(key); return { status: "done" }; },
     async share(_id, key) { keys.push(key); return { status: "done" }; },
     async accept(_id, _o, key) { keys.push(key); return { status: "done" }; },
     async lost(_id, _r, _n, key) { keys.push(key); return { status: "done" }; }

@@ -21,7 +21,10 @@ async function signIn(page: Page, role: "admin" | "agent") {
 test.beforeEach(async ({ request }) => { await request.post(`${API}/__reset`); });
 
 test("@golden page 1 matches the approved 20 Nov design (quote B)", async ({ page }) => {
-  await page.goto(`/p/${GOLDEN}`);
+  // The pre-split copy of quote B: the reference is the 20 Nov PDF, before Long/Short were separate items. A new
+  // reference from the approved 7 Dec proposal is a CTO call.
+  await page.goto("/p/GoldenQuoteBLegacy0000");
+  await expect(page.getByTestId("proposal-option-essential")).toContainText("Vertical grab bars × 2 (1 short, 1 long)");
   await page.evaluate(() => document.fonts.ready);
   const first = page.getByTestId("proposal-page-1");
   await expect(first).toHaveScreenshot("approved-2026-11-20-page1.png", {
@@ -49,7 +52,8 @@ test("customer page: three pages, approved copy, no customer data in title, neve
   await expect(page.getByTestId("proposal-eyebrow")).toHaveText("Prepared for Mrs Example");
   const essential = page.getByTestId("proposal-option-essential");
   await expect(essential).toContainText("₹13,999");
-  await expect(essential).toContainText("Vertical grab bars × 2 (1 short, 1 long)");
+  await expect(essential).toContainText("Long vertical grab bar");
+  await expect(essential).toContainText("Short vertical grab bar");
   await expect(essential).toContainText("Installation manpower (Mason-trained technicians)");
   const addon = page.getByTestId("proposal-option-addon");
   await expect(addon).toContainText("Essential + Safety Add-on");
@@ -57,7 +61,9 @@ test("customer page: three pages, approved copy, no customer data in title, neve
   // No per-item prices for the add-on: the card's only price is the package total.
   expect((await addon.innerText()).match(/₹/g)).toHaveLength(1);
   // Benefit lines from the component library; a declined item never appears.
-  await expect(page.getByTestId("doc-item-vertical-grab-bars")).toContainText("1 short and 1 long. Support at key standing and movement points.");
+  // Long/Short use the vertical grab bars copy until their own is published; grab-bar cards say the colour.
+  await expect(page.getByTestId("doc-item-long-vertical-grab-bar")).toContainText("Colour: Rose Gold. Support at key standing and movement points.");
+  await expect(page.getByTestId("doc-item-body-two-way-lock")).not.toContainText("Colour");
   await expect(page.getByText("Raised Toilet Seat")).toHaveCount(0);
   await expect(page.getByText(/CMO TO WRITE/)).toHaveCount(0);
   await expect(page.getByTestId("proposal-disclaimer")).toContainText("They are not a substitute for diagnosis");
@@ -71,7 +77,7 @@ test("photos: the library photo, else the website package-item photo, else the l
   const angled = page.getByTestId("doc-item-photo-angled-grab-bar");
   await expect(angled).toHaveAttribute("src", "/apple-icon.png");
   await expect(angled).toHaveAttribute("alt", "L-shaped grab bar");
-  await expect(page.getByTestId("doc-item-photo-vertical-grab-bars")).toHaveAttribute("src", "/images/packages/goa-essential-after.jpg");
+  await expect(page.getByTestId("doc-item-photo-long-vertical-grab-bar")).toHaveAttribute("src", "/images/packages/goa-essential-after.jpg");
   await expect(page.getByTestId("doc-item-two-way-lock").getByTestId("doc-item-icon-two-way-lock")).toBeVisible();
   await expect(page.getByTestId("doc-item-two-way-lock").locator("img")).toHaveCount(0);
   if ((page.viewportSize()?.width ?? 0) > 430) {
@@ -86,7 +92,8 @@ test("photos: the library photo, else the website package-item photo, else the l
 test("complimentary items are marked, and a proposal without an add-on has one option", async ({ page }) => {
   await page.goto(`/p/${QUOTE_A}`);
   const essential = page.getByTestId("proposal-option-essential");
-  await expect(essential).toContainText("Vertical grab bars × 3 (2 short, 1 long)");
+  await expect(essential).toContainText("Long vertical grab bar");
+  await expect(essential).toContainText("Short vertical grab bar × 2");
   await expect(essential.getByText("Complimentary")).toHaveCount(2);
   await expect(essential).toContainText("EVA non-slip Bathroom slippers");
   await expect(essential).toContainText("Drainage clearance × 4");
@@ -117,29 +124,47 @@ test("the longest proposal still fits three A4 pages, disclaimer included", asyn
   await expect(page.getByTestId("proposal-option-essential")).toContainText("Reinforced fixture support");
 });
 
-test("the largest regular-density proposal (photo cards at 120×160) and six add-ons (compact) still fit three A4 pages", async ({ page }) => {
+test("the largest regular-density proposal (photo cards at 120×160) fits three A4 pages; 4 add-ons compact on page 3; 6 add-ons take a 4th page", async ({ page }) => {
+  const pagesFit = async (count: number, label: string) => {
+    await expect(page.locator('[data-testid^="proposal-page-"]')).toHaveCount(count);
+    if (page.viewportSize()!.width < 834) return;
+    for (let n = 1; n <= count; n += 1) {
+      const height = await page.getByTestId(`proposal-page-${n}`).evaluate((element) => element.scrollHeight);
+      expect(height, `${label}, page ${n}`).toBe(1123);
+    }
+  };
   await page.goto("/p/RegularMaxExample00000");
   await expect(page.getByTestId("proposal-document")).toHaveAttribute("data-density", "regular");
   await expect(page.getByTestId("doc-item-photo-angled-grab-bar")).toBeVisible();
   if (page.viewportSize()!.width >= 834) {
     const photo = await page.getByTestId("doc-item-photo-angled-grab-bar").evaluate((element) => `${Math.round(element.getBoundingClientRect().width)}x${Math.round(element.getBoundingClientRect().height)}`);
     expect(photo).toBe("120x160");
-    for (const n of [1, 2, 3]) {
-      const height = await page.getByTestId(`proposal-page-${n}`).evaluate((element) => element.scrollHeight);
-      expect(height, `page ${n}`).toBe(1123);
-    }
   }
+  await pagesFit(3, "regular");
   await expect(page.getByTestId("proposal-disclaimer")).toBeVisible();
 
-  // Three or more add-ons switch to compact cards; six still fit page 3.
+  // Three or four add-ons: compact 60×80 cards, sharing page 3 with the next steps.
+  await page.goto("/p/FourAddonsExample00000");
+  await expect(page.getByTestId("proposal-document")).toHaveAttribute("data-density", "compact");
+  await pagesFit(3, "four add-ons");
+  if (page.viewportSize()!.width >= 834) {
+    const photo = await page.getByTestId("doc-item-icon-shower-stool").evaluate((element) => `${Math.round(element.getBoundingClientRect().width)}x${Math.round(element.getBoundingClientRect().height)}`);
+    expect(photo).toBe("60x80");
+  }
+  await expect(page.getByTestId("proposal-page-3")).toContainText("What happens next");
+
+  // Five or more: page 3 is the add-on (still 60×80), page 4 the next steps and the disclaimer.
   await page.goto("/p/SixAddonsExample000000");
   await expect(page.getByTestId("proposal-document")).toHaveAttribute("data-density", "compact");
+  await pagesFit(4, "six add-ons");
   if (page.viewportSize()!.width >= 834) {
-    for (const n of [1, 2, 3]) {
-      const height = await page.getByTestId(`proposal-page-${n}`).evaluate((element) => element.scrollHeight);
-      expect(height, `six add-ons, page ${n}`).toBe(1123);
-    }
+    const photo = await page.getByTestId("doc-item-icon-total-support-solution").evaluate((element) => `${Math.round(element.getBoundingClientRect().width)}x${Math.round(element.getBoundingClientRect().height)}`);
+    expect(photo).toBe("60x80");
   }
+  await expect(page.getByTestId("proposal-page-3")).not.toContainText("What happens next");
+  await expect(page.getByTestId("proposal-page-4")).toContainText("What happens next");
+  await expect(page.getByTestId("proposal-page-4").getByTestId("proposal-disclaimer")).toBeVisible();
+  await expect(page.getByTestId("proposal-page-4")).toContainText("4 of 4");
   await expect(page.getByTestId("proposal-option-addon")).toContainText("Reinforced fixture support");
 });
 

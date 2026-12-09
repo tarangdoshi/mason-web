@@ -22,7 +22,9 @@ const COMPONENT_PHOTOS_QUERY = `*[_type == "componentLibrary" && defined(key)]{
   key,
   "photos": photos[defined(image.asset) || defined(asset)]{
     "url": coalesce(image.asset->url, asset->url), colour, "kind": coalesce(kind, "product"), alt,
-    "hotspot": coalesce(image.hotspot, hotspot){ x, y }
+    "hotspot": coalesce(image.hotspot, hotspot){ x, y },
+    "width": coalesce(image.asset->metadata.dimensions.width, asset->metadata.dimensions.width),
+    "height": coalesce(image.asset->metadata.dimensions.height, asset->metadata.dimensions.height)
   }
 }`;
 const SITE_PHOTOS_QUERY = `*[_type == "packageFeature" && defined(key) && (defined(image.asset) || defined(image.fallbackSrc))]{
