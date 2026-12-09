@@ -39,6 +39,7 @@ let failNextPatch = false; // POST /__fail-next-patch → the next PATCH answers
 const idempotent = new Map();
 let loseNext = null; // POST /__lose-next {route} → that write runs, then the connection drops before the answer
 let inProgressNext = null; // POST /__in-progress-next {route} → that write answers 409 IDEMPOTENCY_IN_PROGRESS once
+let slowNext = null; // POST /__slow-next {route, ms} → that write answers after ms (once)
 let agentAssigned = true; // POST /__agent-unassigned → agent Accept answers 403 NOT_ASSIGNED
 let collectionGuard = false; // POST /__collection-guard → Accept answers 409 COLLECTION_ON_EARLIER_PROPOSAL
 const listEtag = () => `"pl-${createHash("sha256").update(JSON.stringify([priceList, DEFAULT_PRICING_CONFIG])).digest("hex").slice(0, 24)}"`;
@@ -72,7 +73,8 @@ function price(items) {
   }
 }
 
-// Customer views (GET /api/v1/public/proposals/:token), made-up names only. Quote B is the 20 Nov golden quote.
+// Customer views (GET /api/v1/public/proposals/:token), made-up names only. Quote B is the 20 Nov quote; the golden
+// visual reference is GoldenDec7Example00000.
 const view = (displayName, items, essentialPaise, addonPaise, colour = null) => ({ displayName, proposalDate: "2026-11-20", rooms: 1, status: "shared", templateVersion: "v1", totals: { essentialPaise, addonPaise }, colour, items, createdAt: "2026-11-20T10:00:00.000Z" });
 const row = (component, tier, qty = 1, variant = null, complimentary = false) => ({ component, canonical: canonicalOf(component), grabBar: isGrabBar(component), state: "recommended", tier, qty, variant, complimentary });
 const publicViews = {
@@ -82,15 +84,13 @@ const publicViews = {
     row("two-way-lock", "addon"), row("emergency-key-box", "addon"),
     { ...row("raised-toilet-seat", "essential"), state: "declined" }
   ], 1_399_900, 1_699_900, "rose_gold"),
-  // Quote B as stored before the 7 Dec split (vertical grab bars with Short/Long variants, no colour): the web still
-  // renders such lines as on 20 Nov, so the @golden screenshot compares against the approved 20 Nov page 1.
-  GoldenQuoteBLegacy0000: view("Mrs Example", [
-    { component: "vertical-grab-bars", state: "recommended", tier: "essential", qty: 1, variant: "Short", complimentary: false },
-    { component: "vertical-grab-bars", state: "recommended", tier: "essential", qty: 1, variant: "Long", complimentary: false },
+  // The golden reference (CTO, 9 Dec): the approved 7 Dec proposal's layout (photo cards) with a made-up customer and
+  // synthetic prices. Replaces the 20 Nov reference.
+  GoldenDec7Example00000: { ...view("Mrs Example", [
+    row("long-vertical-grab-bar", "essential"), row("short-vertical-grab-bar", "essential", 2),
     row("angled-grab-bar", "essential"), row("anti-slip-coating", "essential"),
-    row("two-way-lock", "addon"), row("emergency-key-box", "addon"),
-    { ...row("raised-toilet-seat", "essential"), state: "declined" }
-  ], 1_399_900, 1_699_900),
+    row("two-way-lock", "addon"), row("emergency-key-box", "addon")
+  ], 1_399_900, 1_699_900, "rose_gold"), proposalDate: "2026-12-07", createdAt: "2026-12-07T10:00:00.000Z" },
   QuoteAExample000000000: view("Mr Example", [
     row("short-vertical-grab-bar", "essential", 2), row("long-vertical-grab-bar", "essential", 1),
     row("folding-bar", "essential"), row("drainage-solution", "essential", 4, null, true), row("slippers-one", "essential", 1, null, true),
@@ -138,12 +138,13 @@ createServer(async (req, res) => {
   if (url.pathname === "/__log") return send(res, 200, { data: log });
   if (url.pathname === "/__reset") {
     log.length = 0; proposals.clear(); failNextPrice = false; dateSupport = false; priceListAvailable = true; priceDelta = 0; failNextPatch = false; zohoNote = "added";
-    idempotent.clear(); loseNext = null; inProgressNext = null; agentAssigned = true; collectionGuard = false;
+    idempotent.clear(); loseNext = null; inProgressNext = null; slowNext = null; agentAssigned = true; collectionGuard = false;
     return send(res, 200, {});
   }
   if (url.pathname === "/__no-price-list") { priceListAvailable = false; return send(res, 200, {}); }
   if (url.pathname === "/__price-delta") { priceDelta = Number(body?.paise ?? 0); return send(res, 200, {}); }
   if (url.pathname === "/__fail-next-patch") { failNextPatch = true; return send(res, 200, {}); }
+  if (url.pathname === "/__slow-next") { slowNext = { route: String(body?.route ?? ""), ms: Number(body?.ms ?? 3000) }; return send(res, 200, {}); }
   if (url.pathname === "/__lose-next") { loseNext = String(body?.route ?? ""); return send(res, 200, {}); }
   if (url.pathname === "/__in-progress-next") { inProgressNext = String(body?.route ?? ""); return send(res, 200, {}); }
   if (url.pathname === "/__agent-unassigned") { agentAssigned = false; return send(res, 200, {}); }
@@ -181,6 +182,12 @@ createServer(async (req, res) => {
   if (!match) return send(res, 404, { error: "Not found" });
   const [, id, action] = match;
   const route = !id && req.method === "POST" ? "create" : !action && req.method === "PATCH" ? "save" : ["share", "accept", "lost"].includes(action) && req.method === "POST" ? action : null;
+  // POST /__slow-next {route, ms}: the next request on that route answers after a delay (a slow first create).
+  if (route && slowNext?.route === route) {
+    const { ms } = slowNext;
+    slowNext = null;
+    await new Promise((resolve) => setTimeout(resolve, ms));
+  }
   if (route && key !== undefined) {
     if (typeof key !== "string" || !/^[A-Za-z0-9_.:-]{8,128}$/.test(key)) return send(res, 400, { error: "Idempotency-Key must be 8–128 letters, digits or _ . : -", code: "INVALID_IDEMPOTENCY_KEY" });
     const hash = createHash("sha256").update(JSON.stringify([route, id ?? null, body ?? null])).digest("hex");

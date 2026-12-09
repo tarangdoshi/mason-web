@@ -4,7 +4,8 @@ import { defineConfig, devices } from "@playwright/test";
 /* Proposal Builder staff screen and customer page at tablet and phone sizes (iPhone 14/15, Pixel 7; the main flow
    also in WebKit), against a synthetic mock API.
    Copy comes from the bundled approved seed (PROPOSALS_CONTENT_SOURCE=seed), never from Sanity.
-   The golden visual test (@golden) runs once, at A4 scale, against the approved 20 Nov page 1.
+   The golden visual tests run once each: @golden-a4 (pages 1–3 at A4 scale) and @golden-phone (iPhone 14), against
+   references made from the approved 7 Dec proposal layout (synthetic customer and prices).
    Two Next dev servers: one with NEXT_PUBLIC_PROPOSALS_ENABLED=true, one with it off (must 404).
    Run: pnpm test:e2e:proposals */
 
@@ -61,7 +62,8 @@ export default defineConfig({
     { name: "phone-360", use: chromium(devices["Galaxy S8"]), testMatch: /phone\.spec\.ts$/, grepInvert: /@golden/ },
     // Safari: the main flow in real WebKit on an iPhone 15 profile (the phones may be iPhones).
     { name: "webkit-iphone-15", use: { ...devices["iPhone 15"] }, grep: /@main/ },
-    { name: "a4-golden", use: { browserName: "chromium", viewport: { width: 1280, height: 1400 }, deviceScaleFactor: 1 }, grep: /@golden/ }
+    { name: "a4-golden", use: { browserName: "chromium", viewport: { width: 1280, height: 1400 }, deviceScaleFactor: 1 }, grep: /@golden-a4/ },
+    { name: "phone-golden", use: chromium({ ...devices["iPhone 14"], deviceScaleFactor: 1 }), testMatch: /customer-page\.spec\.ts$/, grep: /@golden-phone/ }
   ],
   webServer: [
     { command: `node --import tsx e2e/proposals/mock-api.mjs`, cwd: ROOT, url: `${api}/__log`, env: { MOCK_API_PORT: String(MOCK_PORT), PROPOSALS_WEB_SIGNING_SECRET: E2E_SIGNING_SECRET }, reuseExistingServer: false, timeout: 20_000 },
