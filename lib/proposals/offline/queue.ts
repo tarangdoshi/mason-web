@@ -78,14 +78,23 @@ export function newLocalRef(random: () => string = () => crypto.randomUUID()): s
 export const PRICE_CHANGED = "The server priced this proposal differently from the tablet. Check the new totals with the family, then tap Try again to share.";
 
 /**
- * The colour to show after staff discard a refused colour op: the colour before it (`previous`) when nothing else
- * for that proposal's colour is queued; `undefined` (keep the screen, already the latest pick) when a later colour
- * op is still queued and will save it.
+ * The colour to show after staff discard a refused colour op, from the queue as it was read for that discard
+ * (`remaining`: everything still queued). `previous` (the colour before it) when nothing queued for that proposal
+ * still carries a colour; `undefined` (keep the screen, already the latest pick) when a later colour op, or a later
+ * save (whose body carries the draft's colour), will still send one.
  */
 export function colourAfterDiscard(discarded: Op, remaining: readonly Op[]): string | null | undefined {
   if (discarded.kind !== "colour") return undefined;
-  if (remaining.some((op) => op.ref === discarded.ref && op.kind === "colour")) return undefined;
+  if (remaining.some((op) => op.ref === discarded.ref && (op.kind === "colour" || op.kind === "save"))) return undefined;
   return discarded.previous ?? null;
+}
+
+/** On discarding a refused colour op, the next colour op for that proposal takes over its `previous`: the server
+    never got the discarded colour, so a later discard must not restore it. Null when there is none. */
+export function colourHandOver(discarded: QueuedOp, ops: readonly QueuedOp[]): QueuedOp | null {
+  if (discarded.kind !== "colour") return null;
+  const next = ops.find((op) => op.seq > discarded.seq && op.ref === discarded.ref && op.kind === "colour");
+  return next && next.kind === "colour" ? { ...next, previous: discarded.previous ?? null } : null;
 }
 
 /**

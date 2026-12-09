@@ -300,6 +300,22 @@ test("colour: the API's 422 COLOUR_REQUIRED reads as the same message", async ({
   await expect(page.getByTestId("accept-error")).toHaveText("Choose the grab-bar colour before accepting this option.");
 });
 
+test("colour: picked while the first save is still running, it is sent once that save returns (never lost)", async ({ page }) => {
+  await signIn(page, "admin");
+  await page.goto("/crm/proposals/new");
+  await page.getByLabel("Customer display name").fill("Mrs Example");
+  await page.getByLabel("Zoho Lead ID").fill("1234567803");
+  await page.request.post(`${API}/__slow-next`, { data: { route: "create", ms: 4000 } });
+  await page.getByRole("button", { name: "Save draft and price" }).click();
+  await expect(page.locator('[data-status="pricing"]')).toBeVisible();
+  await pickColour(page, "Silver"); // during the create, which carries no colour
+  await expect(page.getByTestId("total-essential")).toContainText("₹24,999", { timeout: 20_000 });
+  await expect.poll(async () => (await writes(page)).find((entry) => entry.method === "PATCH" && JSON.stringify(entry.body) === '{"colour":"silver"}')).toBeTruthy();
+  const created = (await writes(page)).find((entry) => entry.method === "POST" && entry.path === "/api/v1/internal/proposals");
+  expect((created?.body as { colour?: string | null }).colour ?? null).toBeNull();
+  await expect(page.getByTestId("colour-line")).toHaveText("Colour: Silver");
+});
+
 test("accept: an agent on their own lead at the computed price accepts (gap 9), each write with its own key", async ({ page }) => {
   await signIn(page, "agent");
   await pricedAndShown(page, "1234567894");

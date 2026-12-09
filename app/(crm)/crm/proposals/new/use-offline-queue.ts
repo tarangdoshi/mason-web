@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { kv, offlineStore } from "../../../../../lib/proposals/offline/idb";
-import { enqueue as addOp, syncQueue, type Executors, type Op, type OpResult, type QueuedOp, type SyncEvent } from "../../../../../lib/proposals/offline/queue";
+import { colourHandOver, enqueue as addOp, syncQueue, type Executors, type Op, type OpResult, type QueuedOp, type SyncEvent } from "../../../../../lib/proposals/offline/queue";
 import { acceptProposal, markProposalLost, saveAndPriceProposal, setProposalColour, shareProposal } from "../actions";
 
 /* Drives the offline queue from the staff screen: counts what is waiting, sends it when the connection returns
@@ -121,18 +121,27 @@ export function useOfflineQueue(onDone: (event: SyncEvent) => void) {
 
   /** Drops the op the server refused (staff chose to discard it) and returns it, so the screen can undo it.
       Discarding a share also drops that proposal's queued accept (the API accepts shared proposals only). */
-  const discardFailed = useCallback(async (): Promise<QueuedOp | null> => {
+  const discardFailed = useCallback(async (): Promise<{ op: QueuedOp; remaining: QueuedOp[] } | null> => {
     const store = await offlineStore();
     const ops = await store.ops();
     const failed = ops.find((op) => op.error) ?? null;
-    if (failed) {
-      await store.remove(failed.seq);
-      if (failed.kind === "share") {
-        for (const op of ops) if (op.ref === failed.ref && op.kind === "accept" && op.seq > failed.seq) await store.remove(op.seq);
+    if (!failed) {
+      await refresh();
+      return null;
+    }
+    const removed = new Set([failed.seq]);
+    await store.remove(failed.seq);
+    if (failed.kind === "share") {
+      for (const op of ops) if (op.ref === failed.ref && op.kind === "accept" && op.seq > failed.seq) {
+        await store.remove(op.seq);
+        removed.add(op.seq);
       }
     }
+    const handOver = colourHandOver(failed, ops);
+    if (handOver) await store.put(handOver);
     await refresh();
-    return failed;
+    // What was still queued when this discard read the queue (a sync landing meanwhile cannot change the answer).
+    return { op: failed, remaining: ops.filter((op) => !removed.has(op.seq)) };
   }, [refresh]);
 
   useEffect(() => {

@@ -84,13 +84,16 @@ Photo import needs `~/.mason-private/sanity-editor-token` (not present on 9 Dec)
 * Prices in rupees (₹ and commas stripped; formula results rounded to paise).
 * Check before go-live, locally, with the service-account key in `~/.mason-private/google-sa.json`:
   `pnpm exec tsx scripts/proposals-sheet-check.ts <spreadsheetId>` (in a mason-api checkout). It prints only the
-  header row, the data-row count and the validation result; it must say valid.
+  header row, the data-row count and the validation result. **Pass:** it prints `validation: ok` with **15 priced
+  rows**, **and** you confirm by eye that the rows "Shipping + Misc" and "Manpower" both exist with prices. The
+  script does not require the two fixed lines (Production does: a sheet without them is refused live with
+  `missing_fixed_lines`), so the eye check is part of the pass until the script requires them (api lane follow-up).
 
 ### 1e. Token and secret checks (pass/fail, no values printed)
 
 | Check | How | Pass |
 | --- | --- | --- |
-| Google service account | the sheet check above | "valid": 15 items + the 2 fixed lines |
+| Google service account | the sheet check above | `validation: ok`, 15 priced rows, and both fixed rows seen in the sheet |
 | Signing secret matches | on a Preview with both flags on: open a `/p/` link a few times, then read both logs | no api warning "Proposal web signature not accepted; limiting per IP" (`proposalWebSignature: invalid` = mismatch or clock skew) and no web warning `proposalWebSignature: secret_not_configured`. A mismatch is not an error page: every customer silently shares one per-IP bucket |
 | KV store | on that Preview, `/p/` loads (not 503 `x-mason-limit: store-down`); 31 quick reloads give a 429 | 200, then 429 |
 | Sanity read token | on that Preview, staff Show family shows the template copy | copy shown |
@@ -138,6 +141,9 @@ Turning either flag off hides everything; no data is deleted and nothing needs a
 **Web (fastest):** aegis-living-web → Deployments → the last Production deployment from before go-live →
 **Instant Rollback** (its build has the flag off). Or remove `NEXT_PUBLIC_PROPOSALS_ENABLED` and Redeploy.
 Effect: the builder and every customer link 404; already-sent links work again when the flag returns.
+After an Instant Rollback, Vercel stops promoting new merges to main to Production automatically until a
+deployment is promoted again (Deployments → the fixed build → Promote to Production): say so in the lanes, or the
+next "merged = deployed" assumption is wrong.
 
 **API:** aegis-living-api → remove `PROPOSALS_ENABLED` (or set `false`) → Redeploy. Effect: every proposals route
 404s; proposals, price-list versions and events stay in the database.
@@ -145,9 +151,11 @@ Effect: the builder and every customer link 404; already-sent links work again w
 **Notes:**
 * Roll back **web first** (customers see a 404 rather than a broken page), then the api if the problem is there.
 * Never down-migrate: the proposals migrations are additive and the old code ignores the new columns.
-* Staff devices: work queued offline while the api is off is refused when it syncs and waits on the device
-  ("Discard" or retry after the fix); ask staff to sync before a planned rollback. Signing out clears the offline
-  caches.
+* Staff devices: work queued while the api is off is refused when it syncs (the routes 404) and **waits on the
+  device**. Tell staff: **do not tap "Discard this change"** (discarding a refused save of a proposal made offline deletes that
+  proposal) and **do not sign out while items are waiting** (signing out deletes the device's whole offline
+  database, queued unsynced work included). Once the api is back on, they tap "Try again". Before a planned
+  rollback, ask staff to come online and let the badge clear first.
 * The price list: a bad sheet edit does not need a rollback; fix the sheet (the api keeps serving the last good
   version meanwhile and alerts).
 

@@ -121,4 +121,16 @@ test("discarding a refused colour op restores the colour before it only when no 
   // A later colour op (Silver, queued after the refusal) still saves: keep the screen.
   assert.equal(colourAfterDiscard(refused, [{ kind: "colour", ref: "p1", colour: "silver", previous: "gold" }]), undefined);
   assert.equal(colourAfterDiscard({ kind: "share", ref: "p1" }, []), undefined);
+  // A later save for the same proposal carries the draft's colour too: keep the screen.
+  assert.equal(colourAfterDiscard(refused, [{ kind: "save", ref: "p1", draft: {} as never }]), undefined);
+});
+
+test("discarding a refused colour op hands its previous colour to the next colour op (never restores a colour the server never had)", async () => {
+  const { colourHandOver } = await import("./proposals/offline/queue");
+  const gold = { seq: 1, kind: "colour" as const, ref: "p1", colour: "gold", previous: null, queuedAt: 0, error: "refused" };
+  const silver = { seq: 3, kind: "colour" as const, ref: "p1", colour: "silver", previous: "gold", queuedAt: 0 };
+  const other = { seq: 2, kind: "colour" as const, ref: "p2", colour: "black", previous: null, queuedAt: 0 };
+  assert.deepEqual(colourHandOver(gold as never, [gold, other, silver] as never), { ...silver, previous: null });
+  assert.equal(colourHandOver(gold as never, [gold, other] as never), null);
+  assert.equal(colourHandOver({ seq: 1, kind: "share", ref: "p1", queuedAt: 0 } as never, [silver] as never), null);
 });

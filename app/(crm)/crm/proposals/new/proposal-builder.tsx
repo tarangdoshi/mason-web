@@ -94,10 +94,10 @@ export default function ProposalBuilder({ isAdmin, initialZohoLeadId, today, sta
 
   // One pricing request at a time; edits made meanwhile are priced as soon as it returns.
   const inFlight = useRef(false);
-  /** saveColour, for the pricing callbacks declared before it (a colour picked during the first save). */
-  /** true when a colour was picked while a save of a proposal the server does not have yet was running: it was only
-      shown, and is sent (or queued) once that save settles. */
+  /** true when a colour was picked while a save was running: it was only shown, and is sent (or queued) once that
+      save settles, so it never races the save's own colour. */
   const colourHeld = useRef(false);
+  /** saveColour, for the pricing callbacks declared before it. */
   const saveColourRef = useRef<((proposalRef: string, colour: GrabBarColour | null, previous: GrabBarColour | null) => Promise<void>) | null>(null);
   /** An online create whose outcome is unknown (no answer, or a passing server error): resent with the same
       Idempotency-Key and draft, online or from the queue, until the server id comes back. */
@@ -337,9 +337,11 @@ export default function ProposalBuilder({ isAdmin, initialZohoLeadId, today, sta
       refRef.current ??= result.id;
       setRef((current) => current ?? result.id);
       setProposalId(result.id);
-      // A colour picked while this create was running was only shown: the create carried the snapshot's colour.
-      sendHeldColour(result.id, snapshot);
     }
+    // A colour picked while this save was running was only shown: the save carried the snapshot's colour. With no id
+    // (a create that failed), it stays held: the next create carries the current colour anyway.
+    const savedRef = idRef.current;
+    if (savedRef) sendHeldColour(savedRef, snapshot);
     if (result.ok) {
       lastPricedKey.current = key;
       setTotals({ essentialPaise: result.essentialPaise, addonPaise: result.addonPaise, priceListVersion: result.priceListVersion });
@@ -400,13 +402,14 @@ export default function ProposalBuilder({ isAdmin, initialZohoLeadId, today, sta
 
   /** Discarding a refused share/accept/lost/colour undoes it on screen too. */
   const discard = useCallback(async () => {
-    const op = await queue.discardFailed();
-    if (!op || op.ref !== refRef.current) return;
+    const discarded = await queue.discardFailed();
+    if (!discarded || discarded.op.ref !== refRef.current) return;
+    const { op, remaining } = discarded;
     if (op.kind === "accept") setAccepted(null);
     if (op.kind === "lost") setLost(null);
     // The colour the server still has (the one before the first unsent change).
     if (op.kind === "colour") {
-      const restored = colourAfterDiscard(op, await (await offlineStore()).ops());
+      const restored = colourAfterDiscard(op, remaining);
       if (restored !== undefined) setDraft((current) => ({ ...current, colour: restored as GrabBarColour | null }));
     }
     if (op.kind === "share") {
@@ -542,12 +545,14 @@ export default function ProposalBuilder({ isAdmin, initialZohoLeadId, today, sta
     setColourError(null);
     setDraft((current) => ({ ...current, colour }));
     latestDraft.current = { ...latestDraft.current, colour };
-    const proposalRef = refRef.current ?? idRef.current;
-    if (!proposalRef) return;
-    if (inFlight.current && idRef.current === null) {
+    // A save is running (the first create included, when no ref exists yet): it carries the colour of its snapshot,
+    // so this pick is only shown now and sent once that save settles (sendHeldColour), never racing it.
+    if (inFlight.current) {
       colourHeld.current = true;
       return;
     }
+    const proposalRef = refRef.current ?? idRef.current;
+    if (!proposalRef) return;
     await saveColour(proposalRef, colour, previous);
   }, [saveColour]);
 
