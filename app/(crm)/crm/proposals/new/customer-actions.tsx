@@ -215,10 +215,11 @@ export default function CustomerActions({
   };
 
   // The colour changed after the PDF was made (allowed on a shared proposal): that PDF is out of date, so the panel
-  // closes and "Share with customer" makes a new one.
+  // closes and "Share with customer" makes a new one. Checked again when a PDF becomes ready, since the colour can
+  // change while it is being made.
   useEffect(() => {
     setShare((current) => (current.stage === "ready" && current.colour !== colour ? { stage: "idle" } : current));
-  }, [colour]);
+  }, [colour, share.stage]);
 
   // A queued share synced: the customer link is now known.
   useEffect(() => {
