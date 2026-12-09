@@ -389,6 +389,9 @@ longer needed (the Idempotency-Key replays a create two tabs both sent).
 
 ## Before turning the flag on
 
+The full, ticked go-live checklist (env, Sanity, price list, token checks, the one go-live step, rollback) is
+[docs/proposals-go-live.md](proposals-go-live.md). Summary:
+
 Publish the `proposalTemplate` v1 and the `componentLibrary` documents in Studio (the customer page 404s until
 the template is published; the CMO still has 9 benefit lines to write), set `SANITY_API_READ_TOKEN` in Vercel
 for staff preview, and resolve gap 3 (done on the api side: signed calls; see "Go-live hardening"). Offline use needs nothing more from the api (gaps 7–10 are merged).
