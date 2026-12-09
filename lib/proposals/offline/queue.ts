@@ -78,6 +78,17 @@ export function newLocalRef(random: () => string = () => crypto.randomUUID()): s
 export const PRICE_CHANGED = "The server priced this proposal differently from the tablet. Check the new totals with the family, then tap Try again to share.";
 
 /**
+ * The colour to show after staff discard a refused colour op: the colour before it (`previous`) when nothing else
+ * for that proposal's colour is queued; `undefined` (keep the screen, already the latest pick) when a later colour
+ * op is still queued and will save it.
+ */
+export function colourAfterDiscard(discarded: Op, remaining: readonly Op[]): string | null | undefined {
+  if (discarded.kind !== "colour") return undefined;
+  if (remaining.some((op) => op.ref === discarded.ref && op.kind === "colour")) return undefined;
+  return discarded.previous ?? null;
+}
+
+/**
  * Adds an op. A save replaces the proposal's queued save when nothing for that proposal was queued after it
  * (only the latest draft matters), so a long offline session is one save, not hundreds.
  */

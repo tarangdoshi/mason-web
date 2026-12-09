@@ -112,3 +112,13 @@ test("collapsed colour changes keep the colour before the first queued change (r
   assert.equal(ops[0].kind === "colour" && ops[0].colour, "black");
   assert.equal(ops[0].kind === "colour" && ops[0].previous, null);
 });
+
+test("discarding a refused colour op restores the colour before it only when no later colour op is queued", async () => {
+  const { colourAfterDiscard } = await import("./proposals/offline/queue");
+  const refused = { kind: "colour" as const, ref: "p1", colour: "gold", previous: null };
+  assert.equal(colourAfterDiscard(refused, []), null);
+  assert.equal(colourAfterDiscard({ ...refused, previous: "black" }, [{ kind: "save", ref: "p2", draft: {} as never }]), "black");
+  // A later colour op (Silver, queued after the refusal) still saves: keep the screen.
+  assert.equal(colourAfterDiscard(refused, [{ kind: "colour", ref: "p1", colour: "silver", previous: "gold" }]), undefined);
+  assert.equal(colourAfterDiscard({ kind: "share", ref: "p1" }, []), undefined);
+});

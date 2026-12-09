@@ -20,22 +20,43 @@ async function signIn(page: Page, role: "admin" | "agent") {
 
 test.beforeEach(async ({ request }) => { await request.post(`${API}/__reset`); });
 
-test("@golden page 1 matches the approved 20 Nov design (quote B)", async ({ page }) => {
-  // The pre-split copy of quote B: the reference is the 20 Nov PDF, before Long/Short were separate items. A new
-  // reference from the approved 7 Dec proposal is a CTO call.
-  await page.goto("/p/GoldenQuoteBLegacy0000");
-  await expect(page.getByTestId("proposal-option-essential")).toContainText("Vertical grab bars × 2 (1 short, 1 long)");
+/** The golden tests show photo cards as on 7 Dec: the seed's two same-origin stand-ins (the angled grab bar's library
+    photo and the vertical grab bars' website photo) are answered with drawn, synthetic grab-bar pictures (test-only
+    files; no customer or company photos in this public repo). Everything else keeps its line icon. */
+async function goldenPhotos(page: Page) {
+  const file = (name: string) => fs.readFileSync(`${__dirname}/fixtures/${name}`);
+  await page.route("**/apple-icon.png", (route) => route.fulfill({ contentType: "image/jpeg", body: file("standin-angled-grab-bar.jpg") }));
+  await page.route("**/images/packages/goa-essential-after.jpg", (route) => route.fulfill({ contentType: "image/jpeg", body: file("standin-vertical-grab-bar.jpg") }));
+}
+
+/** Waits for fonts and every card photo, so the screenshot never catches a half-loaded page. */
+async function settled(page: Page) {
   await page.evaluate(() => document.fonts.ready);
-  const first = page.getByTestId("proposal-page-1");
-  await expect(first).toHaveScreenshot("approved-2026-11-20-page1.png", {
-    // The reference is the approved PDF's page 1 with the customer's name line painted out in this colour.
-    mask: [page.getByTestId("proposal-eyebrow")],
-    maskColor: "#FF00FF",
-    animations: "disabled",
-    threshold: 0.2,
-    // Measured: ~3.3% of pixels differ, all text anti-aliasing (PDF rasteriser vs Chromium); a moved block is far more.
-    maxDiffPixelRatio: 0.04
-  });
+  await expect.poll(() => page.evaluate(() => [...document.images].every((img) => img.complete && img.naturalWidth > 0))).toBe(true);
+}
+const GOLDEN_SHOT = { animations: "disabled", threshold: 0.2, maxDiffPixelRatio: 0.01 } as const;
+
+test("@golden-a4 pages 1–3 match the approved 7 Dec proposal (photo cards 120×160 on A4)", async ({ page }) => {
+  // Reference (CTO, 9 Dec): the approved 7 Dec layout, made-up customer, synthetic prices. Replaces the 20 Nov one.
+  await goldenPhotos(page);
+  await page.goto("/p/GoldenDec7Example00000");
+  await expect(page.getByTestId("proposal-eyebrow")).toHaveText("Prepared for Mrs Example");
+  await expect(page.getByTestId("doc-item-long-vertical-grab-bar")).toContainText("Colour: Rose Gold.");
+  await settled(page);
+  for (const n of [1, 2, 3]) await expect(page.getByTestId(`proposal-page-${n}`)).toHaveScreenshot(`golden-2026-12-07-a4-page${n}.png`, GOLDEN_SHOT);
+});
+
+test("@golden-phone the customer page on a phone matches the approved 7 Dec proposal (photo on top)", async ({ page }) => {
+  await goldenPhotos(page);
+  await page.goto("/p/GoldenDec7Example00000");
+  await expect(page.getByTestId("proposal-eyebrow")).toHaveText("Prepared for Mrs Example");
+  await expect(page.getByTestId("choose-bar")).toBeVisible();
+  await settled(page);
+  // Each page on its own; the sticky choose bar (checked by phone.spec) and the dev-only Next badge are hidden so they
+  // never land on a card.
+  await page.addStyleTag({ content: '[data-testid="choose-bar"], nextjs-portal { display: none !important; }' });
+  await expect(page.getByTestId("choose-bar")).toBeHidden();
+  for (const n of [1, 2]) await expect(page.getByTestId(`proposal-page-${n}`)).toHaveScreenshot(`golden-2026-12-07-phone-page${n}.png`, GOLDEN_SHOT);
 });
 
 test("customer page: three pages, approved copy, no customer data in title, never indexed", async ({ page }) => {

@@ -72,7 +72,8 @@ function price(items) {
   }
 }
 
-// Customer views (GET /api/v1/public/proposals/:token), made-up names only. Quote B is the 20 Nov golden quote.
+// Customer views (GET /api/v1/public/proposals/:token), made-up names only. Quote B is the 20 Nov quote; the golden
+// visual reference is GoldenDec7Example00000.
 const view = (displayName, items, essentialPaise, addonPaise, colour = null) => ({ displayName, proposalDate: "2026-11-20", rooms: 1, status: "shared", templateVersion: "v1", totals: { essentialPaise, addonPaise }, colour, items, createdAt: "2026-11-20T10:00:00.000Z" });
 const row = (component, tier, qty = 1, variant = null, complimentary = false) => ({ component, canonical: canonicalOf(component), grabBar: isGrabBar(component), state: "recommended", tier, qty, variant, complimentary });
 const publicViews = {
@@ -82,15 +83,13 @@ const publicViews = {
     row("two-way-lock", "addon"), row("emergency-key-box", "addon"),
     { ...row("raised-toilet-seat", "essential"), state: "declined" }
   ], 1_399_900, 1_699_900, "rose_gold"),
-  // Quote B as stored before the 7 Dec split (vertical grab bars with Short/Long variants, no colour): the web still
-  // renders such lines as on 20 Nov, so the @golden screenshot compares against the approved 20 Nov page 1.
-  GoldenQuoteBLegacy0000: view("Mrs Example", [
-    { component: "vertical-grab-bars", state: "recommended", tier: "essential", qty: 1, variant: "Short", complimentary: false },
-    { component: "vertical-grab-bars", state: "recommended", tier: "essential", qty: 1, variant: "Long", complimentary: false },
+  // The golden reference (CTO, 9 Dec): the approved 7 Dec proposal's layout (photo cards) with a made-up customer and
+  // synthetic prices. Replaces the 20 Nov reference.
+  GoldenDec7Example00000: { ...view("Mrs Example", [
+    row("long-vertical-grab-bar", "essential"), row("short-vertical-grab-bar", "essential", 2),
     row("angled-grab-bar", "essential"), row("anti-slip-coating", "essential"),
-    row("two-way-lock", "addon"), row("emergency-key-box", "addon"),
-    { ...row("raised-toilet-seat", "essential"), state: "declined" }
-  ], 1_399_900, 1_699_900),
+    row("two-way-lock", "addon"), row("emergency-key-box", "addon")
+  ], 1_399_900, 1_699_900, "rose_gold"), proposalDate: "2026-12-07", createdAt: "2026-12-07T10:00:00.000Z" },
   QuoteAExample000000000: view("Mr Example", [
     row("short-vertical-grab-bar", "essential", 2), row("long-vertical-grab-bar", "essential", 1),
     row("folding-bar", "essential"), row("drainage-solution", "essential", 4, null, true), row("slippers-one", "essential", 1, null, true),

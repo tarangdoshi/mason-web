@@ -418,10 +418,21 @@ for staff preview, and resolve gap 3 (done on the api side: signed calls; see "G
   the longest proposal on 3 A4 pages, plain 404s, viewer events (clock-driven heartbeats, Do Not Track, no
   cookies), layout per device, Show family (full screen, nothing on top, wake lock), PDF smoke (offline, 3
   pages, filename, no name in the file), share fallback and native share.
-* **Golden visual test** (`@golden`, project `a4-golden`): page 1 of the fixture quote B ("Mrs Example") vs a
-  reference screenshot of the approved 20 Nov page 1 (`e2e/proposals/__screenshots__/`), rasterised from the
-  approved PDF with the customer-name line painted out (#FF00FF) and masked the same way in the test. Measured
-  3.3% of pixels differ, all text anti-aliasing (PDF rasteriser vs Chromium), with every text row within 1–2 px of the reference; the limit is 4% (a moved block costs far more). Never regenerate the reference from our own render (it is the approved design); if fonts or the OS change, re-measure first.
+* **Golden visual tests** (CTO, 9 Dec: the approved 7 Dec proposal replaces the 20 Nov reference). Fixture
+  `GoldenDec7Example00000`: "Mrs Example", 7 December 2026, synthetic prices (₹13,999 / ₹16,999), Rose Gold, Long ×1,
+  Short ×2, angled grab bar, anti-slip coating, add-on two-way lock + emergency key box.
+  * `@golden-a4` (project `a4-golden`, 1280 px, DPR 1): A4 pages 1–3 (`golden-2026-12-07-a4-page{1,2,3}.png`): photo
+    cards 120×160 portrait on the left.
+  * `@golden-phone` (project `phone-golden`, iPhone 14 at DPR 1): pages 1–2 (`golden-2026-12-07-phone-page{1,2}.png`):
+    photo on top at 16:9. The sticky choose bar and the dev-only Next badge are hidden for the shot (the bar is
+    covered by `phone.spec.ts`).
+  * **Photos:** the seed's two same-origin stand-ins are answered (`page.route`, test-only) with drawn synthetic
+    grab-bar pictures in `e2e/proposals/fixtures/` — no company or customer photos, since this repo is public.
+    Items without a photo keep their line icon, as in production.
+  * The references are our own render of the approved layout (the 7 Dec proposal exists only as a design, not as a
+    PDF rasterised here), checked by eye before saving. Limit: 1% of pixels, threshold 0.2. After an intended design
+    change, regenerate with `--update-snapshots --project=a4-golden --project=phone-golden` and look at every PNG
+    before committing.
 * `lib/proposals-phase3.test.ts`: local pricing vs the shared fixture (api engine outputs), offline price and
   document, the queue (saves collapse, order, exactly-once, signal lost mid-sync, created draft never created
   twice, refusal stops until retry/discard), Lost rules, photo formats, service worker and bundle-route guards.
