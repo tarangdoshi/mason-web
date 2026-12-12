@@ -252,8 +252,14 @@ The field team uses phones, not tablets. Everything below is screen-only: the A4
   replaces the title on phones. The "Most complete" badge is hidden below 375 px, where it would crowd the option
   heading. The full disclaimer stays at the end, 12 px, never collapsed.
 * **Sticky bottom bar** (≤ 430 px) with both prices and a **Choose this option** button per option: it logs
-  `option_chosen` and shows "Thanks, we'll confirm with you". There is no customer self-accept: staff record the
-  Accept. A proposal without an add-on has one price and one button.
+  `option_chosen`. There is no customer self-accept: staff record the Accept. A proposal without an add-on has one
+  price and one button.
+* **After a choice (founder, field test 13 Dec):** a confirmation names the option and price ("You've chosen the
+  Essential Package, ₹14,999. Mason will call you to confirm the details and the installation date.", placeholder
+  wording until the CMO approves it; `lib/proposals/chosen.ts`). It is in the bar on phones and under the document on
+  wider screens. The chosen button becomes "✓ Chosen" (outlined, not tappable) and the other "Switch to this option".
+  Choosing the current option again sends nothing; each real change sends one `option_chosen`. The choice is
+  remembered on that device (localStorage per link), with no new event on reload.
 * **Staff screen at 360–430 px:** tighter panels and rows for one-thumb use, plus a slim sticky totals bar
   (Essential, + Add-on, "Next ↓"). It sits just before the full totals, so it scrolls away when they come into view.
 * **Icon placeholders:** a component with no photo (see "Photos" below) shows a line icon in Mason colours

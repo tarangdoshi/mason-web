@@ -10,6 +10,25 @@
   }
 }
 
+/* After a choice, on wider screens: the confirmation under the document. */
+.chosenPanel {
+  max-width: 720px;
+  margin: 24px auto 48px;
+  padding: 16px 20px;
+  border-radius: 12px;
+  background: #f0ede8;
+  font-family: var(--font-body), "Manrope", system-ui, sans-serif;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.5;
+  color: #84422c;
+  text-align: center;
+}
+
+.chosenPanel:empty {
+  display: none;
+}
+
 /* Sticky bottom bar with both prices and "Choose this option": phones only (≤ 430 px). */
 .chooseBar {
   display: none;
@@ -17,7 +36,7 @@
 
 @media (max-width: 430px) {
   .main {
-    padding: 8px 8px calc(200px + env(safe-area-inset-bottom)); /* bar ≈ 155 px with the thanks line; room for larger text */
+    padding: 8px 8px calc(240px + env(safe-area-inset-bottom)); /* bar ≈ 190 px at 360 px with the 2–3 line confirmation; room for larger text */
   }
 
   .chooseBar {
@@ -110,8 +129,19 @@
     color: #84422c;
   }
 
-  .chooseButton[aria-pressed="true"] {
-    outline: 2px solid currentColor;
-    outline-offset: 2px;
+  /* Done state: the chosen option is no longer a call to action (founder, 13 Dec). */
+  /* aria-disabled, not disabled: focus stays on the button just pressed and screen readers can still reach it. */
+  .chooseButton[aria-pressed="true"],
+  .chooseOption[data-accent] .chooseButton[aria-pressed="true"] {
+    border: 2px solid currentColor;
+    background: transparent;
+    color: inherit;
+    cursor: default;
+    opacity: 1;
+  }
+
+  /* The bar holds the confirmation on phones; the panel under the document is for wider screens. */
+  .chosenPanel {
+    display: none;
   }
 }
