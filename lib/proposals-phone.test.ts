@@ -40,7 +40,8 @@ test("customer page: Choose this option only logs option_chosen and thanks the c
   assert.match(page, /sendViewerEvent\(url, \{ type: "option_chosen", option \}\)/);
   assert.match(page, /if \(option === chosen\) return;/, "the current choice again sends nothing");
   assert.match(page, /\{chosen === option \? "✓ Chosen" : chosen \? "Switch to this option" : "Choose this option"\}/);
-  assert.match(page, /disabled=\{chosen === option\}/);
+  assert.match(page, /aria-disabled=\{chosen === option \? true : undefined\}/);
+  assert.match(page, /role="status" aria-live="polite" data-testid="chosen-confirmation"/);
   assert.equal(chosenMessage("Essential Package", "₹14,999"), "You've chosen the Essential Package, ₹14,999. Mason will call you to confirm the details and the installation date.");
   assert.equal(chosenKey("abc"), "mason-proposal-chosen:abc");
   assert.doesNotMatch(page, /accept\w*\s*\(|\/accept|import[^\n]*accept/i, "the customer page never accepts: staff confirm");

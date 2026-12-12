@@ -80,11 +80,9 @@ export default function CustomerProposal({ doc, token, apiBase }: { doc: Proposa
     <main className={styles.main}>
       <ProposalDocument doc={doc} chosen={chosen} onChoose={choose} />
       {/* Wider screens (the option cards are the buttons there): the same confirmation under the document. */}
-      {picked ? (
-        <p className={styles.chosenPanel} data-testid="chosen-confirmation">
-          {message}
-        </p>
-      ) : null}
+      <p className={styles.chosenPanel} role="status" aria-live="polite" data-testid="chosen-confirmation">
+        {message}
+      </p>
       {/* Phones (≤ 430 px): both prices always in reach, one button per option. */}
       <div className={styles.chooseBar} data-testid="choose-bar" role="region" aria-label="Choose an option">
         <p className={styles.chooseThanks} role="status" aria-live="polite" data-testid="choose-thanks">
@@ -101,7 +99,7 @@ export default function CustomerProposal({ doc, token, apiBase }: { doc: Proposa
                 aria-pressed={chosen === option}
                 aria-label={chosen === option ? `Chosen: ${label}, ${price}` : `${chosen ? "Switch to" : "Choose"} ${label}, ${price}`}
                 data-testid={`choose-${option}`}
-                disabled={chosen === option}
+                aria-disabled={chosen === option ? true : undefined}
                 onClick={() => choose(option)}
               >
                 {chosen === option ? "✓ Chosen" : chosen ? "Switch to this option" : "Choose this option"}

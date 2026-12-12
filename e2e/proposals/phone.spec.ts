@@ -102,7 +102,8 @@ test("@phone @main customer page: sticky bar with both prices; Choose this optio
   await expect(page.getByTestId("choose-addon")).toHaveAttribute("aria-pressed", "true");
   // Done state (founder, 13 Dec): the chosen button is no longer a call to action; the other offers a switch.
   await expect(page.getByTestId("choose-addon")).toHaveText("✓ Chosen");
-  await expect(page.getByTestId("choose-addon")).toBeDisabled();
+  await expect(page.getByTestId("choose-addon")).toHaveAttribute("aria-disabled", "true");
+  await expect(page.getByTestId("chosen-confirmation")).toBeHidden(); // phones: the bar holds it
   await expect(page.getByTestId("choose-essential")).toHaveText("Switch to this option");
   await expect.poll(async () => (await events(page)).at(-1)?.body).toEqual({ type: "option_chosen", option: "addon" });
   const chosenEvents = async () => (await events(page)).filter((entry) => (entry.body as { type?: string })?.type === "option_chosen").length;

@@ -25,6 +25,10 @@
   text-align: center;
 }
 
+.chosenPanel:empty {
+  display: none;
+}
+
 /* Sticky bottom bar with both prices and "Choose this option": phones only (≤ 430 px). */
 .chooseBar {
   display: none;
@@ -32,7 +36,7 @@
 
 @media (max-width: 430px) {
   .main {
-    padding: 8px 8px calc(200px + env(safe-area-inset-bottom)); /* bar ≈ 155 px with the thanks line; room for larger text */
+    padding: 8px 8px calc(240px + env(safe-area-inset-bottom)); /* bar ≈ 190 px at 360 px with the 2–3 line confirmation; room for larger text */
   }
 
   .chooseBar {
@@ -126,6 +130,7 @@
   }
 
   /* Done state: the chosen option is no longer a call to action (founder, 13 Dec). */
+  /* aria-disabled, not disabled: focus stays on the button just pressed and screen readers can still reach it. */
   .chooseButton[aria-pressed="true"],
   .chooseOption[data-accent] .chooseButton[aria-pressed="true"] {
     border: 2px solid currentColor;
