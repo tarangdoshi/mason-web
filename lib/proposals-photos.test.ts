@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import test from "node:test";
 import { componentSeeds, templateSeed } from "../content/proposals/seed";
 import { defaultAlt, documentIds, jpegSize, MIN_SHORT_SIDE, NEW_DOCUMENT_KEYS, overLimit, parsePhotoFilename, PHOTO_KEYS, planImport, resolvePhotoKey, sha256 } from "../scripts/proposals-import-photos";
-import { canonicalName, DRIVE_FINAL_MAP, leadOrder, LONG_SIDE_MAX, mapDriveFile, mapDriveFinalFile, RETAG, SOURCE_ORDER } from "../scripts/proposals-prepare-photos";
+import { canonicalName, DRIVE_FINAL_MAP, filesUnder, leadOrder, LONG_SIDE_MAX, mapDriveFile, mapDriveFinalFile, RETAG, SOURCE_ORDER } from "../scripts/proposals-prepare-photos";
 import { componentsFrom, withPublishedPhotos } from "./proposals/content";
 import { buildProposalDoc, cardBody, componentPhoto, documentPages, type ProposalView } from "./proposals/document";
 import { offlinePhotoUrls } from "./proposals/pdf";
@@ -313,6 +315,12 @@ test("prepare: drive-final names map to component keys; a -<colour> suffix sets 
     assert.ok(!("error" in parsePhotoFilename(name)), name);
   }
   assert.deepEqual([...taken], ["short-vertical-grab-bar_rose_gold_product_01.jpg", "corner-safety_product_01.jpg"]);
+  const dir = mkdtempSync(path.join(os.tmpdir(), "drive-final-"));
+  mkdirSync(path.join(dir, "final", "nested"), { recursive: true });
+  for (const file of ["final/b_product_01.jpg", "final/nested/a_product_01.jpg", "final/.DS_Store"]) writeFileSync(path.join(dir, file), "x");
+  symlinkSync(dir, path.join(dir, "final", "loop"));
+  assert.deepEqual(filesUnder(dir), ["final/b_product_01.jpg", "final/nested/a_product_01.jpg"], "any depth; dot files and symlinks left out");
+  rmSync(dir, { recursive: true, force: true });
   assert.match(read("scripts/proposals-prepare-photos.ts"), /class="wide"/, "the contact sheet shows the phone 16:9 crop too");
 });
 

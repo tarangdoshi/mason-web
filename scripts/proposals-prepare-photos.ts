@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
@@ -113,12 +113,15 @@ export function mapDriveFinalFile(file: string): FinalDecision {
   return { file, action: "map", key, kind: kind.toLowerCase() as "product" | "install" | "scene", colour: colour ? colour.toLowerCase().replace("-", "_") : null };
 }
 
-/** Files under `dir` (any depth), as paths relative to it, sorted; dot files and folders are left out. */
-function filesUnder(dir: string, prefix = ""): string[] {
+/** Files under `dir` (any depth), as paths relative to it, sorted; dot files, dot folders and symlinks are left out
+    (a link could loop or reach outside the folder). RETAG does not apply to drive-final/. */
+export function filesUnder(dir: string, prefix = ""): string[] {
   return readdirSync(path.join(dir, prefix)).sort().flatMap((entry) => {
     if (entry.startsWith(".")) return [];
     const relative = prefix ? `${prefix}/${entry}` : entry;
-    return statSync(path.join(dir, relative)).isDirectory() ? filesUnder(dir, relative) : [relative];
+    const info = lstatSync(path.join(dir, relative));
+    if (info.isSymbolicLink()) return [];
+    return info.isDirectory() ? filesUnder(dir, relative) : [relative];
   });
 }
 
