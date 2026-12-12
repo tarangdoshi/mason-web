@@ -63,9 +63,10 @@ Studio lists the proposal types only when the web flag is on, so do this in Stud
 | `componentLibrary-long-vertical-grab-bar`, `-short-vertical-grab-bar` | optional: until published, Long/Short use the vertical grab bars copy and photos | not created (`--apply` creates them as drafts; a benefit line is needed before publish) |
 | Component photos | published on each componentLibrary doc (`pnpm proposals:import-photos <folder> --apply` writes **drafts**; the CTO reviews and publishes) | **none published**; cards show the website photo or the line icon until then |
 
-Photo import needs `~/.mason-private/sanity-editor-token` (not present on 9 Dec or 12 Dec). Photos (12 Dec): the
-founder-approved `drive-final/` set is the first source; contact sheet `pnpm proposals:prepare-photos`, then the CTO
-approves the sheet, then `--apply` (drafts), then the CTO publishes.
+Photo import auth: `~/.mason-private/sanity-editor-token`, else the Sanity CLI login (`pnpm exec sanity login`); the
+script prints only the auth source and role (administrator/editor needed). Photos: the founder-approved `drive-final/`
+set is the first source; the CTO approved the 12 Dec sheet with changes (product shots contain on `#F6F2E7`, short-bar
+duplicates dropped, silver when no colour). `--apply` writes DRAFTS; the CTO reviews and publishes in Studio.
 
 ### 1d. Price list (Google Sheet)
 

@@ -49,7 +49,12 @@ type Hotspot = { x: number; y: number } | null;
 /** `width`/`height`: the asset's pixel size (Sanity metadata), when known. */
 export type LibraryPhoto = { url: string | null; colour?: string | null; kind?: string | null; alt?: string | null; hotspot?: Hotspot; width?: number | null; height?: number | null };
 export type SitePhoto = { url: string | null; alt?: string | null; hotspot?: Hotspot };
-export type ChosenPhoto = { url: string; alt: string; hotspot: Hotspot; source: "library" | "site" };
+/** `fit` (CTO, 12 Dec): a library "product" shot is shown whole (contain) on PRODUCT_BACKDROP; install shots and
+    website photos fill the frame (cover, around the focal point). */
+export type PhotoFit = "contain" | "cover";
+export type ChosenPhoto = { url: string; alt: string; hotspot: Hotspot; source: "library" | "site"; fit: PhotoFit };
+/** The founder's product-shot backdrop, sampled from the edges of the drive-final set (12 Dec). */
+export const PRODUCT_BACKDROP = "#F6F2E7";
 
 export function choosePhoto(library: LibraryPhoto[] | null | undefined, site: SitePhoto | null | undefined, colour?: string | null): ChosenPhoto | null {
   const photos = (library ?? []).filter((photo): photo is LibraryPhoto & { url: string } =>
@@ -59,9 +64,9 @@ export function choosePhoto(library: LibraryPhoto[] | null | undefined, site: Si
     const rank = (photo: LibraryPhoto) => (wanted && photo.colour === wanted ? 0 : 2) + (photo.kind === "install" ? 1 : 0);
     const best = photos.map((photo, index) => ({ photo, index }))
       .sort((a, b) => rank(a.photo) - rank(b.photo) || shortSide(b.photo) - shortSide(a.photo) || a.index - b.index)[0].photo;
-    return { url: best.url, alt: best.alt?.trim() ?? "", hotspot: best.hotspot ?? null, source: "library" };
+    return { url: best.url, alt: best.alt?.trim() ?? "", hotspot: best.hotspot ?? null, source: "library", fit: best.kind === "product" ? "contain" : "cover" };
   }
-  if (site?.url) return { url: site.url, alt: site.alt?.trim() ?? "", hotspot: site.hotspot ?? null, source: "site" };
+  if (site?.url) return { url: site.url, alt: site.alt?.trim() ?? "", hotspot: site.hotspot ?? null, source: "site", fit: "cover" };
   return null;
 }
 
@@ -84,12 +89,19 @@ export function photoCandidates(library: LibraryPhoto[] | null | undefined, site
 export const PORTRAIT_CROP = { w: 240, h: 320 } as const;
 export const PHONE_CROP = { w: 960, h: 540 } as const;
 
-/** A Sanity image cropped to `size`, around the editor's focal point when set. Other URLs are used as they are. */
-export function croppedUrl(photo: { url: string; hotspot?: Hotspot }, size: { w: number; h: number }): string {
+/** A Sanity image at `size`: "contain" fits the whole photo and pads it with PRODUCT_BACKDROP (so the page, the
+    phone and the PDF get the same picture whatever their CSS); "cover" crops around the editor's focal point when
+    set. Other URLs are used as they are (the page's CSS contains or covers them). */
+export function croppedUrl(photo: { url: string; hotspot?: Hotspot; fit?: PhotoFit }, size: { w: number; h: number }): string {
   if (!isSanityImage(photo.url)) return photo.url;
   const parsed = new URL(photo.url);
   parsed.searchParams.set("w", String(size.w));
   parsed.searchParams.set("h", String(size.h));
+  if (photo.fit === "contain") {
+    parsed.searchParams.set("fit", "fill");
+    parsed.searchParams.set("bg", PRODUCT_BACKDROP.slice(1));
+    return parsed.toString();
+  }
   parsed.searchParams.set("fit", "crop");
   if (photo.hotspot && Number.isFinite(photo.hotspot.x) && Number.isFinite(photo.hotspot.y)) {
     parsed.searchParams.set("crop", "focalpoint");

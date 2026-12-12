@@ -4,7 +4,8 @@ import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { itemName } from "../lib/proposals/components";
-import { jpegSize, ORDER_FILE, parsePhotoFilename, planImport, type PlanRow } from "./proposals-import-photos";
+import { PRODUCT_BACKDROP } from "../lib/proposals/photos";
+import { jpegSize, ORDER_FILE, parsePhotoFilename, planImport, sha256, type PlanRow } from "./proposals-import-photos";
 
 /* `pnpm proposals:prepare-photos <source> <out>` (CTO, 7 Dec): turns the founder's Drive download into files the
    import script accepts, and writes a contact sheet for the founder to check BEFORE any --apply.
@@ -99,6 +100,24 @@ export function mapDriveFile(file: string): DriveDecision {
   return { file, action: "map", key: found[1], kind, colour };
 }
 
+/** drive-final/ files left out on purpose (CTO, 12 Dec), with the reason shown on the contact sheet. */
+export const DROP: Record<string, string> = {
+  "vertical-grab-bar-short_product_01.jpg": "dropped (CTO, 12 Dec): a byte copy of the rose-gold shot",
+  "vertical-grab-bar-short_product_02.jpg": "dropped (CTO, 12 Dec): a byte copy of the rose-gold shot"
+};
+
+/** Keeps the first of each set of byte-identical source files (CTO, 12 Dec: the same photo in two sub-folders, or
+    under two names, imports once). Returns, per input, null to keep it or the source it duplicates. */
+export function duplicatesOf(items: { source: string; hash: string }[]): (string | null)[] {
+  const first = new Map<string, string>();
+  return items.map(({ source, hash }) => {
+    const seen = first.get(hash);
+    if (seen) return seen;
+    first.set(hash, source);
+    return null;
+  });
+}
+
 export type FinalDecision =
   | { file: string; action: "map"; key: string; kind: "product" | "install" | "scene"; colour: string | null }
   | { file: string; action: "skip"; reason: string };
@@ -137,7 +156,7 @@ export function canonicalName(key: string, colour: string | null, kind: string, 
 // The few sharp calls used here (sharp itself is resolved at run time from Next.js).
 type SharpChain = {
   rotate(): SharpChain;
-  resize(options: { width: number; height: number; fit: "inside" | "cover"; withoutEnlargement?: boolean }): SharpChain;
+  resize(options: { width: number; height: number; fit: "inside" | "cover" | "contain"; withoutEnlargement?: boolean; background?: string }): SharpChain;
   jpeg(options: { quality: number; mozjpeg?: boolean }): SharpChain;
   toBuffer(): Promise<Buffer>;
 };
@@ -174,7 +193,7 @@ function contactSheet(rows: SheetRow[], skipped: { file: string; reason: string 
     const meta = "error" in parsed ? parsed.error : `${parsed.kind === "scene" ? "scene (never a card photo)" : parsed.kind}${parsed.colour ? ` · ${parsed.colour.replace("_", " ")}` : ""}${lead ? " · LEAD" : ""}`;
     const status = row.plan ? (row.plan.action === "upload" ? "ready" : `${row.plan.action.toUpperCase()}: ${row.plan.reason}`) : "";
     const bad = row.plan && row.plan.action !== "upload";
-    return `<figure class="${bad ? "bad" : ""}">${row.thumb ? `<img src="${row.thumb}" alt="" title="A4 card crop (3:4, centre)">` : "<div class=none>no preview</div>"}${row.wide ? `<img class="wide" src="${row.wide}" alt="" title="Phone card crop (16:9, centre)">` : ""}
+    return `<figure class="${bad ? "bad" : ""}">${row.thumb ? `<img src="${row.thumb}" alt="" title="A4 card (3:4)">` : "<div class=none>no preview</div>"}${row.wide ? `<img class="wide" src="${row.wide}" alt="" title="Phone card (16:9)">` : ""}
 <figcaption><b>${escape(component)}</b><span>${escape(meta)}</span><span class="px">${escape(row.size)}</span><code>${escape(row.name)}</code><small>from ${escape(row.source)}</small><small>${escape(status)}${row.note ? ` · ${escape(row.note)}` : ""}</small></figcaption></figure>`;
   }).join("\n");
   const skips = skipped.map((entry) => `<li><code>${escape(entry.file)}</code>: ${escape(entry.reason)}</li>`).join("");
@@ -185,7 +204,7 @@ figure{margin:0;background:#f0ede8;border-radius:12px;padding:10px}figure.bad{ou
 img,.none{width:100%;aspect-ratio:3/4;object-fit:cover;border-radius:8px;background:#ddd;display:grid;place-items:center}img.wide{aspect-ratio:16/9;margin-top:6px}
 figcaption{display:flex;flex-direction:column;gap:2px;margin-top:8px}code{font-size:11px;word-break:break-all}small{color:#6b6862}.px{font-variant-numeric:tabular-nums;font-weight:600}
 </style></head><body><h1>Proposal photos: contact sheet (dry run, nothing uploaded)</h1>
-<p>${rows.length} photo(s) mapped, ${skipped.length} file(s) skipped. Shown in import order: within a component, kind and colour, the photo with the largest short side leads (marked LEAD, numbered _01); source order (drive-final → from-catalogue → from-proposal → Drive) only breaks ties. Each photo shows two centre crops: the A4 card (3:4) and, below it, the phone card (16:9); a focal point set in Studio moves both. Scene photos are stored but never shown on a card. Check each photo's component, product/install, colour and size; rename the source file or tell the web lane to correct any before <code>--apply</code>.</p>
+<p>${rows.length} photo(s) mapped, ${skipped.length} file(s) skipped. Shown in import order: within a component, kind and colour, the photo with the largest short side leads (marked LEAD, numbered _01); source order (drive-final → from-catalogue → from-proposal → Drive) only breaks ties. Each photo shows what its cards will show: the A4 card (3:4) and, below it, the phone card (16:9). Product shots are shown whole on the backdrop (${PRODUCT_BACKDROP}); install shots are centre crops, which a focal point set in Studio moves. Scene photos are stored but never shown on a card. Check each photo's component, product/install, colour and size; rename the source file or tell the web lane to correct any before <code>--apply</code>.</p>
 <main>${cards}</main><h2>Skipped</h2><ul>${skips || "<li>none</li>"}</ul></body></html>`;
 }
 
@@ -218,6 +237,8 @@ async function main() {
     if (folder === DRIVE_FINAL) {
       for (const file of filesUnder(dir)) {
         if (!IMAGE.test(file)) { skipped.push({ file: `${folder}/${file}`, reason: "not a photo" }); continue; }
+        const dropped = DROP[path.basename(file).toLowerCase()];
+        if (dropped) { skipped.push({ file: `${folder}/${file}`, reason: dropped }); continue; }
         const decision = mapDriveFinalFile(path.basename(file));
         if (decision.action === "skip") { skipped.push({ file: `${folder}/${file}`, reason: decision.reason }); continue; }
         work.push({ source: `${folder}/${file}`, full: path.join(dir, file), key: decision.key, colour: decision.colour, kind: decision.kind });
@@ -241,6 +262,14 @@ async function main() {
     work.push({ source: file, full, key: decision.key, colour: decision.colour, kind: decision.kind });
   }
 
+  // Byte-identical sources import once, the first in source order (drive-final first).
+  const duplicate = duplicatesOf(work.map((item) => ({ source: item.source, hash: sha256(readFileSync(item.full)) })));
+  for (const [index, item] of [...work.entries()].reverse()) {
+    if (duplicate[index] === null) continue;
+    skipped.push({ file: item.source, reason: `duplicate of ${duplicate[index]} (same bytes)` });
+    work.splice(index, 1);
+  }
+
   // Convert everything first: the lead photo depends on the converted size.
   const converted: { item: (typeof work)[number]; jpeg: Buffer; width: number; height: number; rank: number }[] = [];
   for (const [rank, item] of work.entries()) {
@@ -258,8 +287,10 @@ async function main() {
     const { item, jpeg, width, height } = converted[index];
     const name = canonicalName(item.key, item.colour, item.kind, taken);
     writeFileSync(path.join(photos, name), jpeg);
-    const thumb = await sharp(jpeg).resize({ width: 320, height: 427, fit: "cover" }).jpeg({ quality: 70 }).toBuffer();
-    const wide = await sharp(jpeg).resize({ width: 320, height: 180, fit: "cover" }).jpeg({ quality: 70 }).toBuffer();
+    // What the cards will show: product shots whole on the backdrop (contain), others cropped (cover).
+    const fit = item.kind === "product" ? { fit: "contain" as const, background: PRODUCT_BACKDROP } : { fit: "cover" as const };
+    const thumb = await sharp(jpeg).resize({ width: 320, height: 427, ...fit }).jpeg({ quality: 70 }).toBuffer();
+    const wide = await sharp(jpeg).resize({ width: 320, height: 180, ...fit }).jpeg({ quality: 70 }).toBuffer();
     rows.push({ source: item.source, name, thumb: `data:image/jpeg;base64,${thumb.toString("base64")}`, wide: `data:image/jpeg;base64,${wide.toString("base64")}`, plan: null, note: "", size: width ? `${width} × ${height} px` : "size unknown" });
   }
 

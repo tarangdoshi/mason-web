@@ -61,7 +61,7 @@ function ItemPhoto({ item, mode }: { item: DocItem; mode: "screen" | "a4" }) {
       {phone?.webp ? <source media={PHONE_MEDIA} type="image/webp" srcSet={phone.webp} /> : null}
       {phone ? <source media={PHONE_MEDIA} srcSet={phone.jpeg} /> : null}
       {portrait.webp ? <source type="image/webp" srcSet={portrait.webp} /> : null}
-      <img className={styles.itemPhoto} src={portrait.jpeg} alt={item.photoAlt} crossOrigin="anonymous" data-testid={`doc-item-photo-${item.key}`} />
+      <img className={styles.itemPhoto} data-fit={item.photoFit} src={portrait.jpeg} alt={item.photoAlt} crossOrigin="anonymous" data-testid={`doc-item-photo-${item.key}`} />
     </picture>
   );
 }
