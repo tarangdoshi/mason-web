@@ -63,8 +63,9 @@ Studio lists the proposal types only when the web flag is on, so do this in Stud
 | `componentLibrary-long-vertical-grab-bar`, `-short-vertical-grab-bar` | optional: until published, Long/Short use the vertical grab bars copy and photos | not created (`--apply` creates them as drafts; a benefit line is needed before publish) |
 | Component photos | published on each componentLibrary doc (`pnpm proposals:import-photos <folder> --apply` writes **drafts**; the CTO reviews and publishes) | **none published**; cards show the website photo or the line icon until then |
 
-Photo import needs `~/.mason-private/sanity-editor-token` (not present on 9 Dec) and the founder's Drive photos
-(contact sheet first: `pnpm proposals:prepare-photos`).
+Photo import needs `~/.mason-private/sanity-editor-token` (not present on 9 Dec or 12 Dec). Photos (12 Dec): the
+founder-approved `drive-final/` set is the first source; contact sheet `pnpm proposals:prepare-photos`, then the CTO
+approves the sheet, then `--apply` (drafts), then the CTO publishes.
 
 ### 1d. Price list (Google Sheet)
 
@@ -164,7 +165,7 @@ next "merged = deployed" assumption is wrong.
 1. api: `PROPOSALS_SHEET_ID` + `GOOGLE_SA_JSON` set, sheet shared with the service account, I3 heading added, sheet
    check valid (1a, 1d).
 2. Sanity: `phoneTitle` + `trustChips` on `proposalTemplate-v1` (CMO-approved phone headline) (1c).
-3. Photos: editor token + Drive photos → `--apply` (drafts) → CTO publishes; optional but the cards show icons
+3. Photos: CTO approves the 12 Dec contact sheet + editor token → `--apply` (drafts) → CTO publishes; optional but the cards show icons
    without them (1c).
 4. Optional: Long/Short library documents with their own benefit lines (1c).
 5. Recommended: `PROPOSALS_ALERT_SLACK_WEBHOOK_URL` on the api (1a).

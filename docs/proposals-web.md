@@ -327,14 +327,22 @@ them with no "image" destination, so the worker matches them by file extension.
   `.env.local`.
 
 **Preparing the founder's Drive photos:** `pnpm proposals:prepare-photos <source> <out>`.
-* **Mapping:** by file-name prefix (Folding_SupportBar → folding-bar, LShaped_GrabBar → angled-grab-bar,
+* **drive-final/ (CTO, 12 Dec): the first source.** The founder-approved product shots, read from any sub-folder,
+  named `<prefix>[-black|-gold|-rose-gold|-silver]_<product|install|scene>_<nn>.jpg`; no colour suffix means no
+  colour. Prefix → key (`DRIVE_FINAL_MAP`, exact match, anything else skipped): adjustable-shower-seating-stool →
+  shower-stool, eva-non-slip-bathroom-slippers → slippers-one, fixture-screw-wall-plug → total-support-solution,
+  flip-up-toilet-support-bar → folding-bar, l-shaped-shower-grab-bar → angled-grab-bar, post-shower-anti-slip-mat →
+  anti-slip-mat-post-shower, raised-toilet-seat → raised-toilet-seat, shower-anti-slip-mat → anti-slip-mat-shower,
+  soft-corner-guards → corner-safety, two-way-lock → two-way-lock, vertical-grab-bar-long / -short →
+  long-/short-vertical-grab-bar.
+* **Mapping (Drive files at the top level):** by file-name prefix (Folding_SupportBar → folding-bar, LShaped_GrabBar → angled-grab-bar,
   Post_Shower_Mat → anti-slip-mat-post-shower, Shower_Anti-Slip_Mat → anti-slip-mat-shower, Raised_Toilet_Seat →
   raised-toilet-seat, Shower_Stool → shower-stool, Reinforced_Fixture_Support → total-support-solution, Bathroom
   Slippers → slippers-one, Edge_Proofing → corner-safety, Drain_Clear → drainage-solution).
 * **Skipped:** DNU*, IMG_*, *About*, and anything unmapped. Files in sub-folders (`from-catalogue/`, `from-proposal/`)
   are already named canonically.
 * **Lead photo (CTO, 8 Dec):** within a component, kind and colour, the largest short side; source order
-  (`from-catalogue/` → `from-proposal/` → the Drive files) only breaks ties. Numbering (_01 = lead) follows it, and
+  (`drive-final/` → `from-catalogue/` → `from-proposal/` → the Drive files) only breaks ties. Numbering (_01 = lead) follows it, and
   `<out>/photos/.import-order` makes the import append in that order. The page applies the same rule itself.
 * **Re-tags:** `RETAG` corrects a named file's kind: `from-catalogue/vertical-grab-bars_rose_gold_install_01` is a
   `scene` (a whole bathroom: stored, never a card photo).
@@ -343,8 +351,8 @@ them with no "image" destination, so the worker matches them by file extension.
 * **Conversion:** HEIC is decoded with macOS `sips`. Every photo is re-encoded with sharp as JPEG with the long
   side ≤ 2000 px, and EXIF/GPS are dropped.
 * **Fresh folder:** refuses a non-empty `<out>/photos/` (old files would be renumbered and fall outside the order).
-* **Output:** `<out>/photos/` holds canonically named files. `<out>/contact-sheet.html` shows one thumbnail per
-  file in import order, with its component, kind, colour, pixel size and import status, plus the skipped list.
+* **Output:** `<out>/photos/` holds canonically named files. `<out>/contact-sheet.html` shows each file in import
+  order as its A4 card crop (3:4) and phone card crop (16:9), both centred (a Studio focal point moves them), with its component, kind, colour, pixel size and import status, plus the skipped list.
 * **Order:** the founder approves the sheet, then `pnpm proposals:import-photos <out>/photos` (dry run), then
   `--apply`.
 
