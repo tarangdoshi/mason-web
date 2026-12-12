@@ -4,12 +4,12 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { componentSeeds, templateSeed } from "../content/proposals/seed";
-import { defaultAlt, documentIds, jpegSize, MIN_SHORT_SIDE, NEW_DOCUMENT_KEYS, overLimit, parsePhotoFilename, PHOTO_KEYS, planImport, resolvePhotoKey, sha256 } from "../scripts/proposals-import-photos";
-import { canonicalName, DRIVE_FINAL_MAP, filesUnder, leadOrder, LONG_SIDE_MAX, mapDriveFile, mapDriveFinalFile, RETAG, SOURCE_ORDER } from "../scripts/proposals-prepare-photos";
+import { cliConfigPath, defaultAlt, documentIds, jpegSize, MIN_SHORT_SIDE, NEW_DOCUMENT_KEYS, overLimit, parsePhotoFilename, PHOTO_KEYS, planImport, readToken, resolvePhotoKey, rolesOf, sha256, WRITE_ROLES } from "../scripts/proposals-import-photos";
+import { canonicalName, DROP, DRIVE_FINAL_MAP, duplicatesOf, filesUnder, leadOrder, LONG_SIDE_MAX, mapDriveFile, mapDriveFinalFile, RETAG, SOURCE_ORDER } from "../scripts/proposals-prepare-photos";
 import { componentsFrom, withPublishedPhotos } from "./proposals/content";
 import { buildProposalDoc, cardBody, componentPhoto, documentPages, type ProposalView } from "./proposals/document";
 import { offlinePhotoUrls } from "./proposals/pdf";
-import { choosePhoto, croppedUrl, PHONE_CROP, photoCandidates, PORTRAIT_CROP } from "./proposals/photos";
+import { choosePhoto, croppedUrl, PHONE_CROP, photoCandidates, PORTRAIT_CROP, PRODUCT_BACKDROP } from "./proposals/photos";
 
 /* Proposal photos (CTO, 7 Dec): library photo → website package-item photo → line icon; grab-bar colour first;
    portrait (A4) and 16:9 (phone) crops; offline precache; the import script's rules. */
@@ -21,7 +21,7 @@ const lib = (url: string, extra: Record<string, unknown> = {}) => ({ url, kind: 
 test("precedence: library photo, else the website photo for the same key, else nothing (the icon)", () => {
   const site = { url: "https://cdn.sanity.io/images/p/d/site-800x600.jpg", alt: "Website photo" };
   assert.equal(choosePhoto([lib(SANITY)], site)?.source, "library");
-  assert.deepEqual(choosePhoto([], site), { url: site.url, alt: "Website photo", hotspot: null, source: "site" });
+  assert.deepEqual(choosePhoto([], site), { url: site.url, alt: "Website photo", hotspot: null, source: "site", fit: "cover" });
   assert.equal(choosePhoto([{ url: null, kind: "product" }], null), null);
   assert.equal(choosePhoto(undefined, undefined), null);
 });
@@ -71,14 +71,14 @@ test("document: each item carries both crops and the alt text; the proposal's gr
   const doc = buildProposalDoc(view, content);
   const bars = doc.essential.find((item) => item.key === "vertical-grab-bars")!;
   assert.equal(bars.photoAlt, "Gold bar");
-  assert.match(bars.photoUrl!, /gold-1200x1600\.jpg\?w=240&h=320&fit=crop$/);
+  assert.match(bars.photoUrl!, /gold-1200x1600\.jpg\?w=240&h=320&fit=fill&bg=F6F2E7$/, "a product shot: whole, on the backdrop");
   assert.match(bars.photoPhoneUrl!, /w=960&h=540/);
   assert.equal(doc.essential.find((item) => item.key === "two-way-lock")!.photoAlt, "Lock");
   const stool = doc.essential.find((item) => item.key === "shower-stool")!;
   assert.deepEqual([stool.photoUrl, stool.photoPhoneUrl, stool.photoAlt], [null, null, ""]);
   assert.equal(buildProposalDoc({ ...view, colour: null }, content).essential[0].photoAlt, "Black bar");
   // The older single-photo shape still works.
-  assert.equal(componentPhoto({ photoUrl: SANITY }).photoUrl, `${SANITY}?w=240&h=320&fit=crop`);
+  assert.equal(componentPhoto({ photoUrl: SANITY }).photoUrl, `${SANITY}?w=240&h=320&fit=fill&bg=F6F2E7`);
 });
 
 test("offline: every candidate photo of every component, both crops", () => {
@@ -393,4 +393,64 @@ test("document: Long/Short items show their own names, fall back to the vertical
   assert.equal(buildProposalDoc({ ...view, colour: "rose_gold" }, content).colourLine, "Colour: Rose Gold");
   assert.equal(buildProposalDoc({ ...view, items: [row("two-way-lock")] }, content).colourLine, null, "no grab bar: no colour line");
   assert.deepEqual(doc.missingBenefitLines.includes("Short vertical grab bar"), false);
+});
+
+test("fit (CTO, 12 Dec): library product shots contain on the sampled backdrop; install shots and website photos cover", () => {
+  const url = "https://cdn.sanity.io/images/p/d/abc-2400x1600.jpg";
+  const product = choosePhoto([{ url, kind: "product", alt: "" }], null)!;
+  assert.equal(product.fit, "contain");
+  const contained = new URL(croppedUrl({ ...product, hotspot: { x: 0.2, y: 0.3 } }, PORTRAIT_CROP));
+  assert.equal(contained.searchParams.get("fit"), "fill");
+  assert.equal(contained.searchParams.get("bg"), PRODUCT_BACKDROP.slice(1));
+  assert.equal(contained.searchParams.get("crop"), null, "the whole product shows: no focal-point crop");
+  assert.equal(PRODUCT_BACKDROP, "#F6F2E7");
+  const install = choosePhoto([{ url, kind: "install", alt: "", hotspot: { x: 0.2, y: 0.3 } }], null)!;
+  assert.equal(install.fit, "cover");
+  assert.equal(new URL(croppedUrl(install, PHONE_CROP)).searchParams.get("crop"), "focalpoint");
+  assert.equal(choosePhoto([], { url: "/site.jpg", alt: "" })!.fit, "cover");
+  const css = read("components/proposals/proposal-document.module.css");
+  assert.match(css, /\.itemPhoto\[data-fit="contain"\] \{\s*object-fit: contain;\s*background-color: #f6f2e7;/i);
+  assert.match(read("components/proposals/ProposalDocument.tsx"), /data-fit=\{item\.photoFit\}/);
+});
+
+test("no colour chosen: the Long/Short vertical bars show the silver shot, else any (CTO, 12 Dec)", () => {
+  const photo = (url: string, colour: string | null) => ({ url: `https://cdn.sanity.io/images/p/d/${url}-2000x1333.jpg`, kind: "product", colour, alt: "", width: 2000, height: 1333 });
+  const library = { benefitLine: "x", photos: [photo("black", "black"), photo("silver", "silver"), photo("rose", "rose_gold")] } as never;
+  for (const key of ["short-vertical-grab-bar", "long-vertical-grab-bar", "vertical-grab-bars"]) assert.match(componentPhoto(library, null, key).photoUrl!, /silver/, key);
+  assert.match(componentPhoto(library, "rose_gold", "short-vertical-grab-bar").photoUrl!, /rose/, "a chosen colour still wins");
+  assert.match(componentPhoto({ photos: [photo("plain", null)] } as never, null, "long-vertical-grab-bar").photoUrl!, /plain/, "no silver shot: any");
+  assert.match(componentPhoto(library, null, "angled-grab-bar").photoUrl!, /black/, "other components keep the array order");
+});
+
+test("prepare: the duplicate short-bar shots are dropped; byte-identical sources import once across the run (CTO, 12 Dec)", () => {
+  assert.deepEqual(Object.keys(DROP).sort(), ["vertical-grab-bar-short_product_01.jpg", "vertical-grab-bar-short_product_02.jpg"]);
+  assert.deepEqual(duplicatesOf([
+    { source: "drive-final/final/a_product_01.jpg", hash: "1" },
+    { source: "from-catalogue/a_product_01.jpg", hash: "1" },
+    { source: "from-proposal/b_product_01.jpg", hash: "2" },
+    { source: "from-proposal/a_product_01.jpg", hash: "3" }
+  ]), [null, "drive-final/final/a_product_01.jpg", null, null], "same name, different bytes: both kept; same bytes: the first source wins");
+  assert.match(read("scripts/proposals-prepare-photos.ts"), /fit: "contain" as const, background: PRODUCT_BACKDROP/, "the sheet shows the contain fit");
+});
+
+test("import auth: the token file first, else the Sanity CLI login; write access by role; never printed", () => {
+  assert.equal(cliConfigPath({}, "/home/u"), path.join("/home/u", ".config", "sanity", "config.json"));
+  assert.equal(cliConfigPath({ XDG_CONFIG_HOME: "/x" }, "/home/u"), path.join("/x", "sanity", "config.json"));
+  const dir = mkdtempSync(path.join(os.tmpdir(), "sanity-auth-"));
+  const file = path.join(dir, "token"), cli = path.join(dir, "config.json");
+  assert.equal(readToken(file, cli), null);
+  writeFileSync(cli, JSON.stringify({ authToken: "cli-secret" }));
+  assert.deepEqual(readToken(file, cli), { token: "cli-secret", source: "sanity login" });
+  writeFileSync(file, "file-secret\n");
+  assert.deepEqual(readToken(file, cli), { token: "file-secret", source: "token file" });
+  writeFileSync(file, ""); writeFileSync(cli, "{not json");
+  assert.equal(readToken(file, cli), null);
+  rmSync(dir, { recursive: true, force: true });
+  assert.deepEqual(rolesOf({ roles: [{ name: "administrator" }], role: "x" }), ["administrator"]);
+  assert.deepEqual(rolesOf({ role: "editor" }), ["editor"]);
+  assert.deepEqual(rolesOf(null), []);
+  assert.ok(WRITE_ROLES.has("administrator") && WRITE_ROLES.has("editor") && !WRITE_ROLES.has("viewer"));
+  const script = read("scripts/proposals-import-photos.ts");
+  assert.doesNotMatch(script, /console\.(log|error)\([^)]*auth\.token/, "the token is never printed");
+  assert.match(script, /role: \$\{roles\.join/);
 });

@@ -1,7 +1,7 @@
 import type { TemplateSeed } from "../../content/proposals/seed";
 import { CMO_PLACEHOLDER_PREFIX } from "./placeholders";
 import { canonicalOf, colourLine, isGrabBar, itemName, itemOrder, type ProposalComponentKey } from "./components";
-import { choosePhoto, croppedUrl, PHONE_CROP, PORTRAIT_CROP, type LibraryPhoto, type SitePhoto } from "./photos";
+import { choosePhoto, croppedUrl, isPhotoColour, PHONE_CROP, PORTRAIT_CROP, type LibraryPhoto, type PhotoFit, type SitePhoto } from "./photos";
 
 /* The customer-facing proposal document (3 A4 pages), built from the API's proposal view plus the Sanity copy.
    One pure builder feeds the customer page /p/[token], the staff "Show family" view and the browser PDF,
@@ -62,6 +62,8 @@ export type DocItem = {
   /** The same photo cropped 16:9 for phone cards (screen only; the PDF uses `photoUrl`). */
   photoPhoneUrl: string | null;
   photoAlt: string;
+  /** "contain" for library product shots (on PRODUCT_BACKDROP), "cover" otherwise. */
+  photoFit: PhotoFit;
   complimentary: boolean;
 };
 
@@ -134,12 +136,14 @@ export function variantSummary(rows: Pick<ProposalViewItem, "qty" | "variant">[]
 }
 
 /** Recommended rows grouped per component (a component can appear once per variant), in approved order. */
-export function componentPhoto(library: ComponentContent | undefined, colour?: string | null) {
+export function componentPhoto(library: ComponentContent | undefined, colour?: string | null, key?: string) {
   const photos = library?.photos ?? (library?.photoUrl ? [{ url: library.photoUrl, kind: "product" }] : []);
-  const chosen = choosePhoto(photos, library?.sitePhoto, colour);
+  // No colour chosen yet: the vertical bars (Long/Short and the pre-split key) show the silver shot (CTO, 12 Dec).
+  const wanted = !isPhotoColour(colour) && key && canonicalOf(key) === "vertical-grab-bars" ? "silver" : colour;
+  const chosen = choosePhoto(photos, library?.sitePhoto, wanted);
   return chosen
-    ? { photoUrl: croppedUrl(chosen, PORTRAIT_CROP), photoPhoneUrl: croppedUrl(chosen, PHONE_CROP), photoAlt: chosen.alt }
-    : { photoUrl: null, photoPhoneUrl: null, photoAlt: "" };
+    ? { photoUrl: croppedUrl(chosen, PORTRAIT_CROP), photoPhoneUrl: croppedUrl(chosen, PHONE_CROP), photoAlt: chosen.alt, photoFit: chosen.fit }
+    : { photoUrl: null, photoPhoneUrl: null, photoAlt: "", photoFit: "cover" as PhotoFit };
 }
 
 /** An item's copy and photos: its own componentLibrary entry first, then its canonical component's (Long/Short
@@ -176,7 +180,7 @@ function group(rows: ProposalViewItem[], content: ProposalContent["components"],
       qty: list.reduce((sum, row) => sum + row.qty, 0),
       variants: variantSummary(list),
       benefit,
-      ...componentPhoto(library, colour),
+      ...componentPhoto(library, colour, key),
       complimentary: list.every((row) => row.complimentary)
     };
   });

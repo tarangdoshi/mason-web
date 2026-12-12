@@ -17,7 +17,9 @@ import { PHOTO_COLOURS, type PhotoColour, type PhotoKind } from "../lib/proposal
    document (or earlier in the folder). Photos are appended in the order of the folder's `.import-order` file when
    there is one (written by proposals:prepare-photos: from-catalogue → from-proposal → Drive), else by name; within
    the same colour and kind the page leads with the largest short side (prepare-photos orders the folder that way).
-   Token: ~/.mason-private/sanity-editor-token (never printed). */
+   Token: ~/.mason-private/sanity-editor-token; when that file is absent, the Sanity CLI login session (`sanity
+   login`, CTO 13 Dec) from the CLI's config file (cliConfigPath). Never printed. Before anything else the script reads
+   the current user's project role and prints only the role; --apply needs administrator or editor. */
 
 export const MIN_SHORT_SIDE = 300;
 /** Written by proposals:prepare-photos: one file name per line, lead photos first. */
@@ -130,10 +132,38 @@ function readFolder(folder: string): FileInput[] {
     .map((file) => ({ file, bytes: readFileSync(path.join(folder, file)) }));
 }
 
-function readToken(): string | null {
-  if (!existsSync(TOKEN_FILE)) return null;
-  const token = readFileSync(TOKEN_FILE, "utf8").trim();
-  return token.length > 0 ? token : null;
+/** The Sanity CLI's config file (configstore under the XDG config folder: ~/.config/sanity/config.json on macOS,
+    Linux and Windows unless XDG_CONFIG_HOME is set; "sanity-staging" for the CLI's staging environment). */
+export function cliConfigPath(env: Record<string, string | undefined> = process.env, home = os.homedir()): string {
+  const base = env.XDG_CONFIG_HOME?.trim() || path.join(home, ".config");
+  return path.join(base, env.SANITY_INTERNAL_ENV === "staging" ? "sanity-staging" : "sanity", "config.json");
+}
+
+/** The token and where it came from: the editor token file first, else the CLI login session. Never printed. */
+export function readToken(tokenFile = TOKEN_FILE, cliConfig = cliConfigPath()): { token: string; source: "token file" | "sanity login" } | null {
+  if (existsSync(tokenFile)) {
+    const token = readFileSync(tokenFile, "utf8").trim();
+    if (token.length > 0) return { token, source: "token file" };
+  }
+  if (existsSync(cliConfig)) {
+    try {
+      const token = (JSON.parse(readFileSync(cliConfig, "utf8")) as { authToken?: unknown }).authToken;
+      if (typeof token === "string" && token.trim().length > 0) return { token: token.trim(), source: "sanity login" };
+    } catch {
+      // An unreadable CLI config is the same as no login.
+    }
+  }
+  return null;
+}
+
+/** Project roles that may write drafts. */
+export const WRITE_ROLES: ReadonlySet<string> = new Set(["administrator", "editor"]);
+/** The role names from /users/me (project-scoped): `roles[].name`, else the single `role`. */
+export function rolesOf(me: unknown): string[] {
+  const value = me as { role?: unknown; roles?: { name?: unknown }[] } | null;
+  const names = (value?.roles ?? []).map((role) => role?.name).filter((name): name is string => typeof name === "string");
+  if (names.length) return names;
+  return typeof value?.role === "string" ? [value.role] : [];
 }
 
 type PhotoEntry = { _key: string; _type: "componentPhoto"; image: { _type: "image"; asset: { _type: "reference"; _ref: string } }; kind: PhotoKind; colour?: PhotoColour; alt: string; sha256: string };
@@ -163,15 +193,25 @@ async function main() {
   // Sanity project and dataset from .env.local when the shell has not set them (values are never printed).
   for (const file of [".env.local", ".env"]) if (existsSync(file)) process.loadEnvFile(file);
   const { sanityApiVersion, sanityDataset, sanityProjectId } = await import("../sanity/env");
-  const token = readToken();
-  if (apply && !token) {
-    console.error(`--apply needs the Sanity editor token in ${TOKEN_FILE}.`);
+  const auth = readToken();
+  if (apply && !auth) {
+    console.error(`--apply needs the Sanity editor token in ${TOKEN_FILE} or a CLI login (pnpm exec sanity login).`);
     process.exit(2);
   }
   const { createClient } = await import("@sanity/client");
-  const client = token && sanityProjectId
-    ? createClient({ projectId: sanityProjectId, dataset: sanityDataset, apiVersion: sanityApiVersion, token, useCdn: false, perspective: "raw" })
+  const client = auth && sanityProjectId
+    ? createClient({ projectId: sanityProjectId, dataset: sanityDataset, apiVersion: sanityApiVersion, token: auth.token, useCdn: false, perspective: "raw" })
     : null;
+  if (client) {
+    // Write access, checked without writing: the current user's role on this project (only the role is printed).
+    const roles = rolesOf(await client.request({ uri: "/users/me" }));
+    const canWrite = roles.some((role) => WRITE_ROLES.has(role));
+    console.log(`Sanity auth: ${auth!.source}; role: ${roles.join(", ") || "none"}${canWrite ? "" : " (cannot write drafts)"}`);
+    if (apply && !canWrite) {
+      console.error("--apply needs the administrator or editor role on this project.");
+      process.exit(2);
+    }
+  }
 
   // SHA-256s already on each component (draft and published), for de-duplication.
   const docs = client ? await client.fetch<LibraryDoc[]>(`*[_type == "componentLibrary" && defined(key)]{ _id, _type, key, photos[]{ sha256 } }`) : [];

@@ -300,7 +300,12 @@ flagged (CTO, 7 Dec: some catalogue crops are 317–480 px).
   on 3; 6 add-ons on 4).
 * **Grab-bar cards** start their body with "Colour: Rose Gold." or "Colour: to be chosen." (`doc.colourLine`).
 * **Phones:** the photo on top at 16:9.
-* **Crops:** Sanity crops around the editor's focal point, 240×320 for the portrait and 960×540 for 16:9. The PDF
+* **Fit (CTO, 12 Dec):** a library photo of kind "product" is shown whole (contain) on the founder's backdrop
+  `#F6F2E7` (`PRODUCT_BACKDROP`, sampled from the drive-final edges): Sanity pads it to the card's shape (`fit=fill&bg=`),
+  and the card's CSS contains it too, so A4, phone and PDF match. Install shots and website photos fill the card (cover).
+* **No colour yet:** the Long/Short vertical bars (and the pre-split vertical grab bars) show the silver shot; with
+  none, any photo by the usual rule.
+* **Crops (cover):** Sanity crops around the editor's focal point, 240×320 for the portrait and 960×540 for 16:9. The PDF
   only ever gets the portrait crop, even when it is made on a phone.
 
 **Offline:** the staff screen precaches every photo a card could pick, in both crops, for every component (any
@@ -323,8 +328,10 @@ them with no "image" destination, so the worker matches them by file extension.
 * **`--apply`:** finds the component's document first (nothing is uploaded for a missing one), uploads the images
   and appends them to that document's draft. The draft is created from the published document with
   `createIfNotExists` (a draft opened in Studio meanwhile is kept). Nothing is published: the CTO publishes in Studio.
-* **Credentials:** token from `~/.mason-private/sanity-editor-token` (never printed); project and dataset from
-  `.env.local`.
+* **Credentials:** token from `~/.mason-private/sanity-editor-token`, else the Sanity CLI login session
+  (`pnpm exec sanity login`; read from the CLI config, `~/.config/sanity/config.json` or `$XDG_CONFIG_HOME/sanity/`).
+  Never printed. Every run first prints the auth source and the user's project role (nothing else); `--apply` needs
+  administrator or editor. Project and dataset from `.env.local`.
 
 **Preparing the founder's Drive photos:** `pnpm proposals:prepare-photos <source> <out>`.
 * **drive-final/ (CTO, 12 Dec): the first source.** The founder-approved product shots, read from any sub-folder,
@@ -350,6 +357,8 @@ them with no "image" destination, so the worker matches them by file extension.
   colour word in the name is kept.
 * **Conversion:** HEIC is decoded with macOS `sips`. Every photo is re-encoded with sharp as JPEG with the long
   side ≤ 2000 px, and EXIF/GPS are dropped.
+* **Drop and dedupe (CTO, 12 Dec):** `DROP` leaves out `vertical-grab-bar-short_product_01/02` (byte copies of the
+  rose-gold shots). Byte-identical sources (SHA-256) import once across the run, the first in source order.
 * **Fresh folder:** refuses a non-empty `<out>/photos/` (old files would be renumbered and fall outside the order).
 * **Output:** `<out>/photos/` holds canonically named files. `<out>/contact-sheet.html` shows each file in import
   order as its A4 card crop (3:4) and phone card crop (16:9), both centred (a Studio focal point moves them), with its component, kind, colour, pixel size and import status, plus the skipped list.

@@ -443,6 +443,13 @@
   object-fit: cover;
 }
 
+/* Product shots are shown whole on the founder's backdrop (CTO, 12 Dec; PRODUCT_BACKDROP in lib/proposals/photos.ts).
+   Sanity already pads them to the card's shape; this covers other URLs and rounding at the edges. */
+.itemPhoto[data-fit="contain"] {
+  object-fit: contain;
+  background-color: #f6f2e7;
+}
+
 .itemText {
   flex: 1;
   min-width: 0;
