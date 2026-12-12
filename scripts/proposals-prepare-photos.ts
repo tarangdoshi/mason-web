@@ -8,13 +8,16 @@ import { jpegSize, ORDER_FILE, parsePhotoFilename, planImport, type PlanRow } fr
 
 /* `pnpm proposals:prepare-photos <source> <out>` (CTO, 7 Dec): turns the founder's Drive download into files the
    import script accepts, and writes a contact sheet for the founder to check BEFORE any --apply.
-   - Drive files are mapped by their name prefix (PREFIX_MAP); DNU*, IMG_* and *About* are skipped, as is anything
-     unmapped. Sub-folders (from-proposal/, from-catalogue/) hold files already named
+   - drive-final/ (CTO, 12 Dec: the founder-approved product shots) is the FIRST source. Its files, in any sub-folder,
+     are named <prefix>[-black|-gold|-rose-gold|-silver]_<product|install|scene>_<nn>.jpg; the prefix maps to a
+     component key through DRIVE_FINAL_MAP (exact match; anything else is skipped) and the suffix sets the colour.
+   - Drive files at the top level are mapped by their name prefix (PREFIX_MAP); DNU*, IMG_* and *About* are skipped, as
+     is anything unmapped. The other sub-folders (from-catalogue/, from-proposal/) hold files already named
      <key>[_<colour>]_<product|install|scene>_<nn>.jpg ("vertical-grab-bar-short/long" become the Long/Short items).
    - Every photo is re-encoded as JPEG, long side ≤ 2000 px, with all metadata (EXIF, GPS) dropped. HEIC is decoded
      with macOS `sips` first (the prebuilt sharp has no HEVC decoder).
    - Lead photo (CTO, 8 Dec): within a component, kind and colour, the largest short side; source order only breaks
-     ties (from-catalogue/ → from-proposal/ → any other sub-folder → the Drive files at the top level). Numbering
+     ties (drive-final/ → from-catalogue/ → from-proposal/ → any other sub-folder → the Drive files at the top level). Numbering
      (_01, _02…) follows that order, and <out>/photos/.import-order tells the import to append in it.
    - RETAG corrects the kind of named files (a whole-bathroom shot is a "scene": stored, never a card photo).
    - Kind is "install" when the Drive name says install/installed/fitted, else "product"; a colour word in the name
@@ -34,8 +37,27 @@ export const PREFIX_MAP: [prefix: string, key: string][] = [
   ["Drain_Clear", "drainage-solution"]
 ];
 export const LONG_SIDE_MAX = 2000;
-/** Lead-photo order of the pre-named sub-folders (CTO, 7 Dec); the Drive files at the top level come last. */
-export const SOURCE_ORDER = ["from-catalogue", "from-proposal"];
+/** Lead-photo order of the sub-folders (CTO, 7 Dec; drive-final first since 12 Dec); the Drive files at the top level
+    come last. */
+export const SOURCE_ORDER = ["drive-final", "from-catalogue", "from-proposal"];
+export const DRIVE_FINAL = "drive-final";
+/** drive-final/ name prefix → component key (CTO, 12 Dec). The two grab-bar lengths are the Long/Short items
+    (mason-api #58). */
+export const DRIVE_FINAL_MAP: Record<string, string> = {
+  "adjustable-shower-seating-stool": "shower-stool",
+  "eva-non-slip-bathroom-slippers": "slippers-one",
+  "fixture-screw-wall-plug": "total-support-solution",
+  "flip-up-toilet-support-bar": "folding-bar",
+  "l-shaped-shower-grab-bar": "angled-grab-bar",
+  "post-shower-anti-slip-mat": "anti-slip-mat-post-shower",
+  "raised-toilet-seat": "raised-toilet-seat",
+  "shower-anti-slip-mat": "anti-slip-mat-shower",
+  "soft-corner-guards": "corner-safety",
+  "two-way-lock": "two-way-lock",
+  "vertical-grab-bar-long": "long-vertical-grab-bar",
+  "vertical-grab-bar-short": "short-vertical-grab-bar"
+};
+const DRIVE_FINAL_NAME = /^([a-z0-9]+(?:-[a-z0-9]+)*?)(?:-(rose-gold|black|gold|silver))?_(product|install|scene)_\d{2,3}\.(?:jpe?g|png|heic|heif)$/i;
 const IMAGE = /\.(heic|heif|jpe?g|png)$/i;
 /** Kind corrections for pre-named files, by "<folder>/<name without extension>" (CTO, 8 Dec). */
 export const RETAG: Record<string, "product" | "install" | "scene"> = {
@@ -77,6 +99,29 @@ export function mapDriveFile(file: string): DriveDecision {
   return { file, action: "map", key: found[1], kind, colour };
 }
 
+export type FinalDecision =
+  | { file: string; action: "map"; key: string; kind: "product" | "install" | "scene"; colour: string | null }
+  | { file: string; action: "skip"; reason: string };
+
+/** One drive-final/ file: its component, kind and colour (no suffix = no colour), or why it is skipped. */
+export function mapDriveFinalFile(file: string): FinalDecision {
+  const match = DRIVE_FINAL_NAME.exec(file);
+  if (!match) return { file, action: "skip", reason: "name must be <prefix>[-<colour>]_<product|install|scene>_<nn>.jpg" };
+  const [, prefix, colour, kind] = match;
+  const key = DRIVE_FINAL_MAP[prefix.toLowerCase()];
+  if (!key) return { file, action: "skip", reason: `no drive-final mapping for "${prefix}"` };
+  return { file, action: "map", key, kind: kind.toLowerCase() as "product" | "install" | "scene", colour: colour ? colour.toLowerCase().replace("-", "_") : null };
+}
+
+/** Files under `dir` (any depth), as paths relative to it, sorted; dot files and folders are left out. */
+function filesUnder(dir: string, prefix = ""): string[] {
+  return readdirSync(path.join(dir, prefix)).sort().flatMap((entry) => {
+    if (entry.startsWith(".")) return [];
+    const relative = prefix ? `${prefix}/${entry}` : entry;
+    return statSync(path.join(dir, relative)).isDirectory() ? filesUnder(dir, relative) : [relative];
+  });
+}
+
 /** `<key>[_<colour>]_<kind>_<nn>.jpg`, numbering per key/colour/kind from `taken`. */
 export function canonicalName(key: string, colour: string | null, kind: string, taken: Set<string>): string {
   for (let n = 1; n < 1000; n += 1) {
@@ -112,7 +157,7 @@ async function toJpeg(sharp: Sharp, source: string, scratch: string): Promise<Bu
 
 const escape = (value: string) => value.replace(/[&<>"]/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[char]!);
 
-type SheetRow = { source: string; name: string; thumb: string | null; plan: PlanRow | null; note: string; size: string };
+type SheetRow = { source: string; name: string; thumb: string | null; wide: string | null; plan: PlanRow | null; note: string; size: string };
 
 function contactSheet(rows: SheetRow[], skipped: { file: string; reason: string }[]): string {
   // LEAD: the first ready (not rejected or skipped) card photo of each component, kind and colour.
@@ -126,7 +171,7 @@ function contactSheet(rows: SheetRow[], skipped: { file: string; reason: string 
     const meta = "error" in parsed ? parsed.error : `${parsed.kind === "scene" ? "scene (never a card photo)" : parsed.kind}${parsed.colour ? ` · ${parsed.colour.replace("_", " ")}` : ""}${lead ? " · LEAD" : ""}`;
     const status = row.plan ? (row.plan.action === "upload" ? "ready" : `${row.plan.action.toUpperCase()}: ${row.plan.reason}`) : "";
     const bad = row.plan && row.plan.action !== "upload";
-    return `<figure class="${bad ? "bad" : ""}">${row.thumb ? `<img src="${row.thumb}" alt="">` : "<div class=none>no preview</div>"}
+    return `<figure class="${bad ? "bad" : ""}">${row.thumb ? `<img src="${row.thumb}" alt="" title="A4 card crop (3:4, centre)">` : "<div class=none>no preview</div>"}${row.wide ? `<img class="wide" src="${row.wide}" alt="" title="Phone card crop (16:9, centre)">` : ""}
 <figcaption><b>${escape(component)}</b><span>${escape(meta)}</span><span class="px">${escape(row.size)}</span><code>${escape(row.name)}</code><small>from ${escape(row.source)}</small><small>${escape(status)}${row.note ? ` · ${escape(row.note)}` : ""}</small></figcaption></figure>`;
   }).join("\n");
   const skips = skipped.map((entry) => `<li><code>${escape(entry.file)}</code>: ${escape(entry.reason)}</li>`).join("");
@@ -134,10 +179,10 @@ function contactSheet(rows: SheetRow[], skipped: { file: string; reason: string 
 body{font:14px/1.4 -apple-system,system-ui,sans-serif;margin:24px;color:#2b2a28;background:#faf8f5}
 h1{font-size:20px}main{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:16px}
 figure{margin:0;background:#f0ede8;border-radius:12px;padding:10px}figure.bad{outline:2px solid #b3261e}
-img,.none{width:100%;aspect-ratio:3/4;object-fit:cover;border-radius:8px;background:#ddd;display:grid;place-items:center}
+img,.none{width:100%;aspect-ratio:3/4;object-fit:cover;border-radius:8px;background:#ddd;display:grid;place-items:center}img.wide{aspect-ratio:16/9;margin-top:6px}
 figcaption{display:flex;flex-direction:column;gap:2px;margin-top:8px}code{font-size:11px;word-break:break-all}small{color:#6b6862}.px{font-variant-numeric:tabular-nums;font-weight:600}
 </style></head><body><h1>Proposal photos: contact sheet (dry run, nothing uploaded)</h1>
-<p>${rows.length} photo(s) mapped, ${skipped.length} file(s) skipped. Shown in import order: within a component, kind and colour, the photo with the largest short side leads (marked LEAD, numbered _01); source order (from-catalogue → from-proposal → Drive) only breaks ties. Scene photos are stored but never shown on a card. Check each photo's component, product/install, colour and size; rename the source file or tell the web lane to correct any before <code>--apply</code>.</p>
+<p>${rows.length} photo(s) mapped, ${skipped.length} file(s) skipped. Shown in import order: within a component, kind and colour, the photo with the largest short side leads (marked LEAD, numbered _01); source order (drive-final → from-catalogue → from-proposal → Drive) only breaks ties. Each photo shows two centre crops: the A4 card (3:4) and, below it, the phone card (16:9); a focal point set in Studio moves both. Scene photos are stored but never shown on a card. Check each photo's component, product/install, colour and size; rename the source file or tell the web lane to correct any before <code>--apply</code>.</p>
 <main>${cards}</main><h2>Skipped</h2><ul>${skips || "<li>none</li>"}</ul></body></html>`;
 }
 
@@ -161,11 +206,21 @@ async function main() {
   const skipped: { file: string; reason: string }[] = [];
 
   const work: { source: string; full: string; key: string; colour: string | null; kind: string }[] = [];
-  // Sub-folders hold files already named canonically: from-catalogue first, then from-proposal, then any other.
+  // Sub-folders in SOURCE_ORDER (drive-final, from-catalogue, from-proposal), then any other. drive-final/ is read at
+  // any depth with its own name map; the others hold files already named canonically.
   const folders = readdirSync(source).filter((folder) => !folder.startsWith(".") && statSync(path.join(source, folder)).isDirectory());
   const folderRank = (folder: string) => { const at = SOURCE_ORDER.indexOf(folder); return at === -1 ? SOURCE_ORDER.length : at; };
   for (const folder of folders.sort((a, b) => folderRank(a) - folderRank(b) || a.localeCompare(b))) {
     const dir = path.join(source, folder);
+    if (folder === DRIVE_FINAL) {
+      for (const file of filesUnder(dir)) {
+        if (!IMAGE.test(file)) { skipped.push({ file: `${folder}/${file}`, reason: "not a photo" }); continue; }
+        const decision = mapDriveFinalFile(path.basename(file));
+        if (decision.action === "skip") { skipped.push({ file: `${folder}/${file}`, reason: decision.reason }); continue; }
+        work.push({ source: `${folder}/${file}`, full: path.join(dir, file), key: decision.key, colour: decision.colour, kind: decision.kind });
+      }
+      continue;
+    }
     for (const file of readdirSync(dir).sort()) {
       if (file.startsWith(".") || !statSync(path.join(dir, file)).isFile()) continue;
       const parsed = parsePhotoFilename(file.replace(/\.(heic|heif|png|jpeg)$/i, ".jpg"));
@@ -201,7 +256,8 @@ async function main() {
     const name = canonicalName(item.key, item.colour, item.kind, taken);
     writeFileSync(path.join(photos, name), jpeg);
     const thumb = await sharp(jpeg).resize({ width: 320, height: 427, fit: "cover" }).jpeg({ quality: 70 }).toBuffer();
-    rows.push({ source: item.source, name, thumb: `data:image/jpeg;base64,${thumb.toString("base64")}`, plan: null, note: "", size: width ? `${width} × ${height} px` : "size unknown" });
+    const wide = await sharp(jpeg).resize({ width: 320, height: 180, fit: "cover" }).jpeg({ quality: 70 }).toBuffer();
+    rows.push({ source: item.source, name, thumb: `data:image/jpeg;base64,${thumb.toString("base64")}`, wide: `data:image/jpeg;base64,${wide.toString("base64")}`, plan: null, note: "", size: width ? `${width} × ${height} px` : "size unknown" });
   }
 
   // The same checks the import makes (name, size, duplicates within the folder); Sanity is not read here.

@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { componentSeeds, templateSeed } from "../content/proposals/seed";
-import { defaultAlt, documentIds, jpegSize, MIN_SHORT_SIDE, NEW_DOCUMENT_KEYS, overLimit, parsePhotoFilename, planImport, resolvePhotoKey, sha256 } from "../scripts/proposals-import-photos";
-import { canonicalName, leadOrder, LONG_SIDE_MAX, mapDriveFile, RETAG, SOURCE_ORDER } from "../scripts/proposals-prepare-photos";
+import { defaultAlt, documentIds, jpegSize, MIN_SHORT_SIDE, NEW_DOCUMENT_KEYS, overLimit, parsePhotoFilename, PHOTO_KEYS, planImport, resolvePhotoKey, sha256 } from "../scripts/proposals-import-photos";
+import { canonicalName, DRIVE_FINAL_MAP, leadOrder, LONG_SIDE_MAX, mapDriveFile, mapDriveFinalFile, RETAG, SOURCE_ORDER } from "../scripts/proposals-prepare-photos";
 import { componentsFrom, withPublishedPhotos } from "./proposals/content";
 import { buildProposalDoc, cardBody, componentPhoto, documentPages, type ProposalView } from "./proposals/document";
 import { offlinePhotoUrls } from "./proposals/pdf";
@@ -264,8 +264,8 @@ test("prepare: the CTO's prefix map; DNU*, IMG_*, *About* and unmapped files ski
   assert.doesNotMatch(script, /@sanity\/client|createClient/, "prepare never talks to Sanity");
 });
 
-test("source order: from-catalogue → from-proposal → Drive decides the lead photo; the import keeps that order", () => {
-  assert.deepEqual(SOURCE_ORDER, ["from-catalogue", "from-proposal"]);
+test("source order: drive-final → from-catalogue → from-proposal → Drive decides the lead photo; the import keeps that order", () => {
+  assert.deepEqual(SOURCE_ORDER, ["drive-final", "from-catalogue", "from-proposal"]);
   const files = [
     { file: "folding-bar_product_01.jpg", bytes: jpeg(800, 800, 11) },
     { file: "folding-bar_black_product_01.jpg", bytes: jpeg(800, 800, 12) },
@@ -281,6 +281,39 @@ test("source order: from-catalogue → from-proposal → Drive decides the lead 
   const prepare = read("scripts/proposals-prepare-photos.ts");
   assert.match(prepare, /writeFileSync\(path\.join\(photos, ORDER_FILE\)/);
   assert.match(prepare, /class="px"/, "the contact sheet shows each photo's pixel size");
+});
+
+test("prepare: drive-final names map to component keys; a -<colour> suffix sets the colour, none means no colour (CTO, 12 Dec)", () => {
+  const map = (file: string) => { const d = mapDriveFinalFile(file); return d.action === "map" ? `${d.key}|${d.kind}|${d.colour}` : `skip:${d.reason}`; };
+  assert.equal(map("adjustable-shower-seating-stool_product_01.jpg"), "shower-stool|product|null");
+  assert.equal(map("eva-non-slip-bathroom-slippers_product_01.jpg"), "slippers-one|product|null");
+  assert.equal(map("fixture-screw-wall-plug_product_02.jpg"), "total-support-solution|product|null");
+  assert.equal(map("flip-up-toilet-support-bar_product_01.jpg"), "folding-bar|product|null");
+  assert.equal(map("l-shaped-shower-grab-bar_product_01.jpg"), "angled-grab-bar|product|null");
+  assert.equal(map("post-shower-anti-slip-mat_product_01.jpg"), "anti-slip-mat-post-shower|product|null");
+  assert.equal(map("raised-toilet-seat_product_02.jpg"), "raised-toilet-seat|product|null");
+  assert.equal(map("shower-anti-slip-mat_product_01.jpg"), "anti-slip-mat-shower|product|null");
+  assert.equal(map("soft-corner-guards_product_01.jpg"), "corner-safety|product|null");
+  assert.equal(map("two-way-lock_product_01.jpg"), "two-way-lock|product|null");
+  assert.equal(map("vertical-grab-bar-long_product_01.jpg"), "long-vertical-grab-bar|product|null");
+  assert.equal(map("vertical-grab-bar-short_product_02.jpg"), "short-vertical-grab-bar|product|null");
+  assert.equal(map("vertical-grab-bar-short-black_product_01.jpg"), "short-vertical-grab-bar|product|black");
+  assert.equal(map("vertical-grab-bar-short-gold_product_01.jpg"), "short-vertical-grab-bar|product|gold");
+  assert.equal(map("vertical-grab-bar-short-rose-gold_product_02.jpg"), "short-vertical-grab-bar|product|rose_gold");
+  assert.equal(map("vertical-grab-bar-short-silver_product_01.jpg"), "short-vertical-grab-bar|product|silver");
+  assert.equal(map("l-shaped-shower-grab-bar-rose-gold_install_01.JPG"), "angled-grab-bar|install|rose_gold");
+  assert.match(map("vertical-grab-bar-short-bronze_product_01.jpg"), /^skip:no drive-final mapping/);
+  assert.match(map("Folding_SupportBar_1.HEIC"), /^skip:name must be/);
+  for (const key of Object.values(DRIVE_FINAL_MAP)) assert.ok(PHOTO_KEYS.has(key), key);
+  const taken = new Set<string>();
+  for (const file of ["vertical-grab-bar-short-rose-gold_product_01.jpg", "soft-corner-guards_product_01.jpg"]) {
+    const d = mapDriveFinalFile(file);
+    assert.ok(d.action === "map");
+    const name = canonicalName(d.key, d.colour, d.kind, taken);
+    assert.ok(!("error" in parsePhotoFilename(name)), name);
+  }
+  assert.deepEqual([...taken], ["short-vertical-grab-bar_rose_gold_product_01.jpg", "corner-safety_product_01.jpg"]);
+  assert.match(read("scripts/proposals-prepare-photos.ts"), /class="wide"/, "the contact sheet shows the phone 16:9 crop too");
 });
 
 test("add-on cards: 3–4 compact 60×80 on page 3; 5+ continue onto a 4th page at 60×80; no 42×56 card (CTO, 8 Dec)", () => {
