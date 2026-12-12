@@ -109,7 +109,14 @@ duplicates dropped, silver when no colour). `--apply` writes DRAFTS; the CTO rev
 * Both mains green: mason-web unit + `pnpm test:e2e:proposals` (incl. the 7 Dec golden), mason-api tests.
   `e2e/proposals/real-api.config.ts` against a local mason-api on current main: **5/5 on 9 Dec** (api `9288a9b`).
 * The founder's field test on a Preview with both flags on (create, price, Show family, share, colour, Accept or
-  Lost) on a made-up lead, then its rows cleaned up (as on 7 Dec).
+  Lost) on a made-up lead, then its rows cleaned up (as on 7 Dec and 13 Dec).
+* **A Preview field test also needs** (13 Dec findings; Production needs neither):
+  * web branch env `PROPOSALS_SHARE_ORIGIN=<the Preview's web URL>`: share links default to
+    `https://www.masoncompany.in/p/…`, which 404s while the Production flag is off;
+  * the Preview's exact web origin in Sanity → API → CORS origins (no credentials). Card photos load with
+    `crossOrigin="anonymous"` (the PDF needs it), and Sanity's image CDN sends CORS only to listed origins, so without
+    the entry every photo is blocked. www.masoncompany.in, masoncompany.in and aegis-living-web.vercel.app are listed.
+    Remove the entry at cleanup.
 * Staff phones/tablets: signed in to the CRM once online after the deploy, so the offline bundle (price list,
   copy, photos) is cached before the first visit without signal.
 

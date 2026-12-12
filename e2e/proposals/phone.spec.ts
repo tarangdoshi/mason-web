@@ -92,7 +92,7 @@ test("@phone @main customer page: sticky bar with both prices; Choose this optio
   // Each button names its option and price for screen readers.
   await expect(page.getByRole("button", { name: /^Choose Essential Package, ₹13,999$/ })).toBeVisible();
   await page.getByTestId("choose-addon").click();
-  await expect(page.getByTestId("choose-thanks")).toHaveText("Thanks, we'll confirm with you");
+  await expect(page.getByTestId("choose-thanks")).toHaveText(/^You've chosen the .+, ₹[\d,]+\. Mason will call you to confirm the details and the installation date\.$/);
   // With the thanks line showing, the end of the page still clears the (taller) bar.
   const room = await page.evaluate(() => {
     const rect = document.querySelector('[data-testid="proposal-disclaimer"]')!.getBoundingClientRect();
@@ -100,8 +100,25 @@ test("@phone @main customer page: sticky bar with both prices; Choose this optio
   });
   expect(room).toBeGreaterThanOrEqual((await bar.boundingBox())!.height);
   await expect(page.getByTestId("choose-addon")).toHaveAttribute("aria-pressed", "true");
-  await expect(page.getByTestId("choose-addon")).toHaveText("Chosen");
+  // Done state (founder, 13 Dec): the chosen button is no longer a call to action; the other offers a switch.
+  await expect(page.getByTestId("choose-addon")).toHaveText("✓ Chosen");
+  await expect(page.getByTestId("choose-addon")).toBeDisabled();
+  await expect(page.getByTestId("choose-essential")).toHaveText("Switch to this option");
   await expect.poll(async () => (await events(page)).at(-1)?.body).toEqual({ type: "option_chosen", option: "addon" });
+  const chosenEvents = async () => (await events(page)).filter((entry) => (entry.body as { type?: string })?.type === "option_chosen").length;
+  const before = await chosenEvents();
+  await page.getByTestId("choose-essential").click();
+  await expect(page.getByTestId("choose-essential")).toHaveText("✓ Chosen");
+  await expect(page.getByTestId("choose-addon")).toHaveText("Switch to this option");
+  await expect.poll(chosenEvents).toBe(before + 1);
+  // Choosing the chosen option card again tells Mason nothing new; a reload remembers the choice on this device.
+  await page.getByTestId("proposal-option-essential").focus();
+  await page.keyboard.press("Enter");
+  await page.reload();
+  await expect(page.getByTestId("choose-essential")).toHaveText("✓ Chosen");
+  await expect(page.getByTestId("choose-thanks")).toHaveText(/^You've chosen the /);
+  await page.waitForTimeout(500);
+  expect(await chosenEvents()).toBe(before + 1);
   // Nothing but viewer events: the customer never accepts (no call to any accept route).
   const log = (await (await page.request.get(`${API}/__log`)).json()).data as { path: string }[];
   expect(log.filter((entry) => /accept/.test(entry.path))).toEqual([]);
@@ -200,6 +217,6 @@ test("@main staff → customer on a phone: build, price, Show family, share, ope
   await page.goto(link);
   await expect(page.getByTestId("proposal-eyebrow")).toHaveText("Prepared for Mrs Example");
   await page.getByTestId("choose-essential").click();
-  await expect(page.getByTestId("choose-thanks")).toHaveText("Thanks, we'll confirm with you");
+  await expect(page.getByTestId("choose-thanks")).toHaveText(/^You've chosen the .+, ₹[\d,]+\. Mason will call you to confirm the details and the installation date\.$/);
   await expect.poll(async () => (await events(page)).at(-1)?.body).toEqual({ type: "option_chosen", option: "essential" });
 });

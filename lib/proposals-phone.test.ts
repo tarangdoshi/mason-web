@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { componentSeeds, PHONE_HEADLINE_MAX, seedProblems, templateSeed, TRUST_CHIP_MAX } from "../content/proposals/seed";
+import { chosenKey, chosenMessage } from "./proposals/chosen";
 import { PROPOSAL_COMPONENT_KEYS } from "./proposals/components";
 import { LOST_REASONS, lostProblem } from "./proposals/lost";
 
@@ -36,9 +37,12 @@ test("Studio: phone title capped at 40, chips at 3 × 28 characters", () => {
 
 test("customer page: Choose this option only logs option_chosen and thanks the customer; no self-accept", () => {
   const page = read("app/p/[token]/customer-proposal.tsx");
-  assert.match(page, /export const CHOSEN_THANKS = "Thanks, we'll confirm with you";/);
   assert.match(page, /sendViewerEvent\(url, \{ type: "option_chosen", option \}\)/);
-  assert.match(page, />\s*\{chosen === option \? "Chosen" : "Choose this option"\}\s*</);
+  assert.match(page, /if \(option === chosen\) return;/, "the current choice again sends nothing");
+  assert.match(page, /\{chosen === option \? "✓ Chosen" : chosen \? "Switch to this option" : "Choose this option"\}/);
+  assert.match(page, /disabled=\{chosen === option\}/);
+  assert.equal(chosenMessage("Essential Package", "₹14,999"), "You've chosen the Essential Package, ₹14,999. Mason will call you to confirm the details and the installation date.");
+  assert.equal(chosenKey("abc"), "mason-proposal-chosen:abc");
   assert.doesNotMatch(page, /accept\w*\s*\(|\/accept|import[^\n]*accept/i, "the customer page never accepts: staff confirm");
 });
 

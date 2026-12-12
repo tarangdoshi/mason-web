@@ -10,6 +10,21 @@
   }
 }
 
+/* After a choice, on wider screens: the confirmation under the document. */
+.chosenPanel {
+  max-width: 720px;
+  margin: 24px auto 48px;
+  padding: 16px 20px;
+  border-radius: 12px;
+  background: #f0ede8;
+  font-family: var(--font-body), "Manrope", system-ui, sans-serif;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.5;
+  color: #84422c;
+  text-align: center;
+}
+
 /* Sticky bottom bar with both prices and "Choose this option": phones only (≤ 430 px). */
 .chooseBar {
   display: none;
@@ -110,8 +125,18 @@
     color: #84422c;
   }
 
-  .chooseButton[aria-pressed="true"] {
-    outline: 2px solid currentColor;
-    outline-offset: 2px;
+  /* Done state: the chosen option is no longer a call to action (founder, 13 Dec). */
+  .chooseButton[aria-pressed="true"],
+  .chooseOption[data-accent] .chooseButton[aria-pressed="true"] {
+    border: 2px solid currentColor;
+    background: transparent;
+    color: inherit;
+    cursor: default;
+    opacity: 1;
+  }
+
+  /* The bar holds the confirmation on phones; the panel under the document is for wider screens. */
+  .chosenPanel {
+    display: none;
   }
 }
