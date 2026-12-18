@@ -9,7 +9,7 @@ import { canonicalName, DROP, DRIVE_FINAL_MAP, duplicatesOf, filesUnder, leadOrd
 import { componentsFrom, withPublishedPhotos } from "./proposals/content";
 import { buildProposalDoc, cardBody, componentPhoto, documentPages, type ProposalView } from "./proposals/document";
 import { offlinePhotoUrls } from "./proposals/pdf";
-import { choosePhoto, croppedUrl, PHONE_CROP, photoCandidates, PORTRAIT_CROP, PRODUCT_BACKDROP } from "./proposals/photos";
+import { choosePhoto, croppedUrl, PHONE_CROP, phoneFit, phoneUrl, photoCandidates, PORTRAIT_CROP, PRODUCT_BACKDROP } from "./proposals/photos";
 
 /* Proposal photos (CTO, 7 Dec): library photo → website package-item photo → line icon; grab-bar colour first;
    portrait (A4) and 16:9 (phone) crops; offline precache; the import script's rules. */
@@ -453,4 +453,24 @@ test("import auth: the token file first, else the Sanity CLI login; write access
   const script = read("scripts/proposals-import-photos.ts");
   assert.doesNotMatch(script, /console\.(log|error)\([^)]*auth\.token/, "the token is never printed");
   assert.match(script, /role: \$\{roles\.join/);
+});
+
+test("phone card: a tall install photo is shown whole (padded), landscape and unknown sizes still fill (go-live test, 18 Dec)", () => {
+  const tall = choosePhoto([{ url: SANITY, kind: "install", colour: "black", width: 1080, height: 1920 }], null, "black")!;
+  assert.deepEqual([tall.fit, tall.width, tall.height], ["cover", 1080, 1920]);
+  assert.equal(phoneFit(tall), "contain");
+  const phone = new URL(phoneUrl(tall));
+  assert.deepEqual([phone.searchParams.get("w"), phone.searchParams.get("h"), phone.searchParams.get("fit"), phone.searchParams.get("bg")],
+    ["960", "540", "fill", PRODUCT_BACKDROP.slice(1)]);
+  // The A4 / tablet portrait crop is unchanged: it still fills the 3:4 frame.
+  assert.equal(new URL(croppedUrl(tall, PORTRAIT_CROP)).searchParams.get("fit"), "crop");
+  const wide = choosePhoto([{ url: SANITY, kind: "install", width: 1920, height: 1080, hotspot: { x: 0.3, y: 0.4 } }], null)!;
+  assert.equal(phoneFit(wide), "cover");
+  assert.equal(new URL(phoneUrl(wide)).searchParams.get("crop"), "focalpoint");
+  assert.equal(phoneFit(choosePhoto([{ url: SANITY, kind: "install" }], null)!), "cover", "unknown size: unchanged");
+  assert.equal(phoneFit(choosePhoto([], { url: "/images/site.jpg" })!), "cover", "website photos: unchanged");
+  assert.equal(phoneFit(choosePhoto([{ url: SANITY, kind: "product", width: 2000, height: 1000 }], null)!), "contain", "product shots stay whole");
+  // The page and the offline precache ask for the same phone URL.
+  assert.ok(offlinePhotoUrls({ components: { "angled-grab-bar": { photos: [{ url: SANITY, kind: "install", colour: "black", width: 1080, height: 1920 }] } } } as never)
+    .includes(phoneUrl(tall)));
 });

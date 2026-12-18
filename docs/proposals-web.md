@@ -309,6 +309,11 @@ flagged (CTO, 7 Dec: some catalogue crops are 317–480 px).
 * **Fit (CTO, 12 Dec):** a library photo of kind "product" is shown whole (contain) on the founder's backdrop
   `#F6F2E7` (`PRODUCT_BACKDROP`, sampled from the drive-final edges): Sanity pads it to the card's shape (`fit=fill&bg=`),
   and the card's CSS contains it too, so A4, phone and PDF match. Install shots and website photos fill the card (cover).
+* **Tall photos on phones (go-live test, 18 Dec):** the 16:9 phone crop of a photo known to be taller than wide (Sanity
+  pixel size) kept only a slice of it (an L-shaped bar lost its foot, a long bar showed as a stub). `phoneFit` shows such
+  a photo whole on the phone, padded with `PRODUCT_BACKDROP` like a product shot; landscape photos, photos of unknown size
+  and website photos still fill the frame, and the A4 / tablet 3:4 crop is unchanged. The offline precache asks for the
+  same phone URL (`phoneUrl`).
 * **No colour yet:** the Long/Short vertical bars (and the pre-split vertical grab bars) show the silver shot; with
   none, any photo by the usual rule.
 * **Crops (cover):** Sanity crops around the editor's focal point, 240×320 for the portrait and 960×540 for 16:9. The PDF

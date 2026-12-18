@@ -52,7 +52,8 @@ export type SitePhoto = { url: string | null; alt?: string | null; hotspot?: Hot
 /** `fit` (CTO, 12 Dec): a library "product" shot is shown whole (contain) on PRODUCT_BACKDROP; install shots and
     website photos fill the frame (cover, around the focal point). */
 export type PhotoFit = "contain" | "cover";
-export type ChosenPhoto = { url: string; alt: string; hotspot: Hotspot; source: "library" | "site"; fit: PhotoFit };
+/** `width`/`height`: the library asset's pixel size when known (phoneUrl uses it); never set for website photos. */
+export type ChosenPhoto = { url: string; alt: string; hotspot: Hotspot; source: "library" | "site"; fit: PhotoFit; width?: number; height?: number };
 /** The founder's product-shot backdrop, sampled from the edges of the drive-final set (12 Dec). */
 export const PRODUCT_BACKDROP = "#F6F2E7";
 
@@ -64,7 +65,8 @@ export function choosePhoto(library: LibraryPhoto[] | null | undefined, site: Si
     const rank = (photo: LibraryPhoto) => (wanted && photo.colour === wanted ? 0 : 2) + (photo.kind === "install" ? 1 : 0);
     const best = photos.map((photo, index) => ({ photo, index }))
       .sort((a, b) => rank(a.photo) - rank(b.photo) || shortSide(b.photo) - shortSide(a.photo) || a.index - b.index)[0].photo;
-    return { url: best.url, alt: best.alt?.trim() ?? "", hotspot: best.hotspot ?? null, source: "library", fit: best.kind === "product" ? "contain" : "cover" };
+    return { url: best.url, alt: best.alt?.trim() ?? "", hotspot: best.hotspot ?? null, source: "library", fit: best.kind === "product" ? "contain" : "cover",
+      ...(Number.isFinite(best.width) && Number.isFinite(best.height) ? { width: best.width!, height: best.height! } : {}) };
   }
   if (site?.url) return { url: site.url, alt: site.alt?.trim() ?? "", hotspot: site.hotspot ?? null, source: "site", fit: "cover" };
   return null;
@@ -110,3 +112,15 @@ export function croppedUrl(photo: { url: string; hotspot?: Hotspot; fit?: PhotoF
   }
   return parsed.toString();
 }
+
+/** The phone card's fit. A 16:9 crop of a tall (portrait) photo keeps only a horizontal slice of it: an L-shaped bar
+    loses its foot and a long bar shows as a stub (founder, go-live test 18 Dec). So a photo known to be taller than
+    wide is shown whole on the phone, padded like a product shot; landscape and unknown-size photos still fill the
+    frame. The A4 / tablet portrait crop is unchanged. */
+export function phoneFit(photo: { fit?: PhotoFit; width?: number; height?: number }): PhotoFit {
+  if (photo.fit === "contain") return "contain";
+  return Number.isFinite(photo.width) && Number.isFinite(photo.height) && photo.height! > photo.width! ? "contain" : "cover";
+}
+
+/** The phone (16:9) URL of a chosen photo, with phoneFit applied. */
+export const phoneUrl = (photo: ChosenPhoto) => croppedUrl({ ...photo, fit: phoneFit(photo) }, PHONE_CROP);
