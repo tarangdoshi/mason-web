@@ -5,7 +5,7 @@
    proposal load); after that the
    libraries are in memory and the fonts are embedded from the captured CSS, so generation needs no network. */
 
-import { croppedUrl, PHONE_CROP, photoCandidates, photoSources, PORTRAIT_CROP, timeoutSignal } from "./photos";
+import { croppedUrl, phoneUrl, photoCandidates, photoSources, PORTRAIT_CROP, timeoutSignal } from "./photos";
 import type { ProposalContent } from "./document";
 
 type Modules = [typeof import("html-to-image"), typeof import("jspdf")];
@@ -138,7 +138,7 @@ export function offlinePhotoUrls(content: ProposalContent | null | undefined): s
     const library = component?.photos ?? (component?.photoUrl ? [{ url: component.photoUrl, kind: "product" }] : []);
     for (const photo of photoCandidates(library, component?.sitePhoto)) {
       urls.add(croppedUrl(photo, PORTRAIT_CROP));
-      urls.add(croppedUrl(photo, PHONE_CROP));
+      urls.add(phoneUrl(photo));
     }
   }
   return [...urls];

@@ -1,7 +1,7 @@
 import type { TemplateSeed } from "../../content/proposals/seed";
 import { CMO_PLACEHOLDER_PREFIX } from "./placeholders";
 import { canonicalOf, colourLine, isGrabBar, itemName, itemOrder, type ProposalComponentKey } from "./components";
-import { choosePhoto, croppedUrl, isPhotoColour, PHONE_CROP, PORTRAIT_CROP, type LibraryPhoto, type PhotoFit, type SitePhoto } from "./photos";
+import { choosePhoto, croppedUrl, isPhotoColour, phoneUrl, PORTRAIT_CROP, type LibraryPhoto, type PhotoFit, type SitePhoto } from "./photos";
 
 /* The customer-facing proposal document (3 A4 pages), built from the API's proposal view plus the Sanity copy.
    One pure builder feeds the customer page /p/[token], the staff "Show family" view and the browser PDF,
@@ -142,7 +142,7 @@ export function componentPhoto(library: ComponentContent | undefined, colour?: s
   const wanted = !isPhotoColour(colour) && key && canonicalOf(key) === "vertical-grab-bars" ? "silver" : colour;
   const chosen = choosePhoto(photos, library?.sitePhoto, wanted);
   return chosen
-    ? { photoUrl: croppedUrl(chosen, PORTRAIT_CROP), photoPhoneUrl: croppedUrl(chosen, PHONE_CROP), photoAlt: chosen.alt, photoFit: chosen.fit }
+    ? { photoUrl: croppedUrl(chosen, PORTRAIT_CROP), photoPhoneUrl: phoneUrl(chosen), photoAlt: chosen.alt, photoFit: chosen.fit }
     : { photoUrl: null, photoPhoneUrl: null, photoAlt: "", photoFit: "cover" as PhotoFit };
 }
 
